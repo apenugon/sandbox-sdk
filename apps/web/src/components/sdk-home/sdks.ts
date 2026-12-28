@@ -32,12 +32,8 @@ export interface SdkHomeContent {
   readonly primary: SdkHomeLink;
   readonly alternateCopy?: { readonly label: string; readonly value: string };
   readonly example: {
-    readonly title: string;
-    readonly intro: string;
     readonly file: string;
-    readonly snippet: string;
     readonly code: string;
-    readonly output: string;
   };
 }
 

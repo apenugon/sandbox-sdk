@@ -114,7 +114,6 @@
 .sdkHome .shNav [aria-current],
 .sdkHome .shNav a:hover,
 .sdkHome .shJump:hover,
-.sdkHome .shExpand:hover,
 .sdkHome .shCopyBtn:hover,
 .sdkHome .shTabs button:hover {
   color: white;
@@ -247,16 +246,56 @@
   margin-inline: auto;
 }
 .sdkHome .shDemo {
-  border: 1px solid #333436;
-  border-radius: 14px;
+  margin: 0 auto;
+  max-width: 740px;
+}
+.sdkHome .shDemo > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  width: fit-content;
+  margin: auto;
+  font-size: 14px;
+  color: var(--sh-fg);
+  list-style: none;
+  cursor: pointer;
+}
+.sdkHome .shDemo > summary::-webkit-details-marker {
+  display: none;
+}
+.sdkHome .shDemo > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid var(--sh-accent);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.sdkHome .shDemo[open] > summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.sdkHome .shDemo > summary:hover {
+  color: var(--sh-accent);
+}
+.sdkHome .shDemo[open] > summary {
+  margin-bottom: 16px;
+}
+.sdkHome .shDemo > .shPanel {
   background: var(--sh-surface);
-  scroll-margin-top: 24px;
+  border-radius: 12px;
+}
+.sdkHome .shInstall {
+  margin-bottom: 10px;
+}
+.sdkHome .shFile {
+  justify-content: space-between;
 }
 .sdkHome .shInstall .shPanel,
 .sdkHome .shFile,
 .sdkHome .shTabs,
 .sdkHome .shShell,
-.sdkHome .shRun summary,
 .sdkHome .shNote {
   display: flex;
   align-items: center;
@@ -272,6 +311,7 @@
 }
 .sdkHome .shInstall .shPanel {
   min-height: 54px;
+  border-bottom: 0;
 }
 .sdkHome .shTabs {
   gap: 20px;
@@ -282,7 +322,8 @@
   color: var(--sh-fg);
   overflow-wrap: anywhere;
 }
-.sdkHome .shExample {
+.sdkHome .shExample,
+.sdkHome .shExample > div {
   outline: none;
   scroll-margin-top: 90px;
 }
@@ -295,12 +336,6 @@
   font: bold 11px var(--sh-mono);
   color: var(--sh-accent);
   margin-right: 10px;
-}
-.sdkHome .shExpand {
-  height: 42px;
-  margin-inline-start: auto;
-  font-size: 14px;
-  color: #c3c3c9;
 }
 .sdkHome .shCopyBtn {
   width: 38px;
@@ -348,43 +383,6 @@
   background: var(--sh-accent);
 }
 
-.sdkHome .shRun summary {
-  border-top: 1px solid var(--sh-line);
-  cursor: pointer;
-  padding: 12px 24px;
-  list-style: none;
-}
-.sdkHome .shRun summary::-webkit-details-marker {
-  display: none;
-}
-.sdkHome .shRun summary span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--sh-accent);
-  color: #0a0a0a;
-  padding: 0 15px 0 12px;
-  min-height: 38px;
-  border-radius: 24px;
-}
-.sdkHome .shRun summary:hover span {
-  background: #b2efcb;
-}
-.sdkHome .shRun summary small {
-  font-size: 13px;
-}
-.sdkHome .shRun div {
-  padding: 0 24px 20px;
-}
-.sdkHome .shRun samp {
-  display: block;
-  color: var(--sh-accent);
-  font-size: 17px;
-}
-.sdkHome .shRun p {
-  font-size: 14px;
-  margin-top: 8px;
-}
 .sdkHome .shNote {
   justify-content: space-between;
   margin: 8px 0;
@@ -511,8 +509,7 @@
     display: none;
   }
 
-  .sdkHome .shFile span,
-  .sdkHome .shExpand {
+  .sdkHome .shFile span {
     font-size: 13px;
   }
   .sdkHome .shInstall .shPanel,
@@ -523,20 +520,6 @@
   .sdkHome .shInstall .shPanel {
     padding-bottom: 12px;
     row-gap: 0;
-  }
-  .sdkHome .shRun summary {
-    padding: 12px 14px;
-    gap: 12px;
-  }
-  .sdkHome .shRun div {
-    padding: 0 14px 16px;
-  }
-  .sdkHome .shRun summary span {
-    flex-shrink: 0;
-  }
-  .sdkHome .shRun summary small {
-    font-size: 12px;
-    text-wrap: balance;
   }
   .sdkHome .shDemo pre {
     padding: 16px 14px;
@@ -563,11 +546,11 @@
     max-width: 100%;
     overflow-wrap: anywhere;
   }
-  .sdkHome .shRun summary small {
-    line-height: 1.4;
-  }
 }
 @media (max-width: 385px) {
+  .sdkHome .shString {
+    display: inline;
+  }
   .sdkHome .shFile span::before {
     display: none;
   }
@@ -604,9 +587,7 @@
 @media (scripting: none) {
   .sdkHome .shTabs,
   .sdkHome .shCopyBtn,
-  .sdkHome .shAlternate,
-  .sdkHome .shExpand,
-  .sdkHome .shSnippet {
+  .sdkHome .shAlternate {
     display: none;
   }
   .sdkHome .shInstall .shPanel {
@@ -616,8 +597,5 @@
   }
   .sdkHome .shShell[hidden] {
     display: flex;
-  }
-  .sdkHome .shFull[hidden] {
-    display: inline;
   }
 }

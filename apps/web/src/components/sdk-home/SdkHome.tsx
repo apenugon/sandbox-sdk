@@ -16,6 +16,7 @@ import {
   type SdkHomeContent,
   type SdkSlug,
 } from "./sdks";
+import { FilePreview } from "./FilePreview";
 import { SdkHomeMount } from "./SdkHomeMount";
 import styles from "./theme.module.css";
 
@@ -156,7 +157,7 @@ export function SdkHome({ content, children, as: Main = "main" }: SdkHomeProps) 
                 >
                   {content.primary.label}
                 </a>
-                <a className={styles.shJump} href="#sdk-example">
+                <a className={styles.shJump} href="#example">
                   View example
                 </a>
               </div>
@@ -164,57 +165,57 @@ export function SdkHome({ content, children, as: Main = "main" }: SdkHomeProps) 
           </div>
 
           <div className={styles.shArticle}>
-            <div className={styles.shDemo}>
-              <section className={styles.shInstall}>
-                <h2 className={styles.shSr}>Installation</h2>
-                <div className={styles.shPanel}>
-                  <div className={styles.shTabs} role="group" aria-label="Package manager">
-                    {installCommands(slug).map(({ manager }, index) => (
-                      <button
-                        key={manager}
-                        type="button"
-                        data-sh-manager={manager}
-                        aria-pressed={index === 0}
-                      >
-                        {manager}
-                      </button>
-                    ))}
-                  </div>
-                  {installCommands(slug).map(({ manager, command }, index) => (
-                    <div
-                      key={manager}
-                      className={styles.shShell}
-                      data-sh-install={manager}
-                      hidden={index !== 0}
-                    >
-                      <span aria-hidden="true">$</span>
-                      <code>{command}</code>
+            <section
+              className={styles.shExample}
+              id="example"
+              tabIndex={-1}
+              aria-label="File example"
+            >
+              <div id="sdk-example" tabIndex={-1}>
+                <FilePreview />
+              </div>
+              <details className={styles.shDemo}>
+                <summary>Install and view TypeScript</summary>
+                <section className={styles.shInstall}>
+                  <h2 className={styles.shSr}>Installation</h2>
+                  <div className={styles.shPanel}>
+                    <div className={styles.shTabs} role="group" aria-label="Package manager">
+                      {installCommands(slug).map(({ manager }, index) => (
+                        <button
+                          key={manager}
+                          type="button"
+                          data-sh-manager={manager}
+                          aria-pressed={index === 0}
+                        >
+                          {manager}
+                        </button>
+                      ))}
                     </div>
-                  ))}
-                  <button
-                    type="button"
-                    className={styles.shCopyBtn}
-                    data-sh-copy="install"
-                    aria-label="Copy install command"
-                    title="Copy install command"
-                  >
-                    <Icon id="copy" />
-                  </button>
-                </div>
-              </section>
-              <section className={styles.shExample} id="sdk-example" tabIndex={-1}>
-                <h2 className={styles.shSr}>{example.title}</h2>
+                    {installCommands(slug).map(({ manager, command }, index) => (
+                      <div
+                        key={manager}
+                        className={styles.shShell}
+                        data-sh-install={manager}
+                        hidden={index !== 0}
+                      >
+                        <span aria-hidden="true">$</span>
+                        <code>{command}</code>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className={styles.shCopyBtn}
+                      data-sh-copy="install"
+                      aria-label="Copy install command"
+                      title="Copy install command"
+                    >
+                      <Icon id="copy" />
+                    </button>
+                  </div>
+                </section>
                 <div className={styles.shPanel}>
                   <div className={styles.shFile}>
                     <span>{example.file}</span>
-                    <button
-                      type="button"
-                      className={styles.shExpand}
-                      aria-expanded="false"
-                      aria-controls="sdk-example-code"
-                    >
-                      Show setup
-                    </button>
                     <button
                       type="button"
                       className={styles.shCopyBtn}
@@ -226,48 +227,30 @@ export function SdkHome({ content, children, as: Main = "main" }: SdkHomeProps) 
                       <Icon id="copy" />
                     </button>
                   </div>
-                  <pre id="sdk-example-code" tabIndex={0} aria-label={`${example.title} code`}>
-                    <code className={styles.shSnippet}>
-                      <Code code={example.snippet} />
-                    </code>
-                    <code className={styles.shFull} hidden>
+                  <pre id="sdk-example-code" tabIndex={0} aria-label="Original TypeScript example">
+                    <code>
                       <Code code={example.code} />
                     </code>
                   </pre>
-                  <details className={styles.shRun}>
-                    <summary>
-                      <span>
-                        <Icon id="play" />
-                        Run example
-                      </span>
-                      <small>Simulated output · memory()</small>
-                    </summary>
-                    <div>
-                      <code>$ bun example.ts</code>
-                      <samp>{example.output}</samp>
-                      <p>
-                        The command read <code>hi.txt</code>. The sandbox was destroyed when the
-                        script ended.
-                      </p>
-                    </div>
-                  </details>
                 </div>
-              </section>
-            </div>
-            <div className={styles.shNote}>
-              <p>{example.intro}</p>
-              {alternateCopy && (
-                <button
-                  type="button"
-                  className={styles.shAlternate}
-                  data-sh-copy="alternate"
-                  data-sh-value={alternateCopy.value}
-                >
-                  <Icon id="copy" />
-                  {alternateCopy.label}
-                </button>
-              )}
-            </div>
+                <div className={styles.shNote}>
+                  <p>
+                    The example uses <code>memory()</code> and the original “Hi” text.
+                  </p>
+                  {alternateCopy && (
+                    <button
+                      type="button"
+                      className={styles.shAlternate}
+                      data-sh-copy="alternate"
+                      data-sh-value={alternateCopy.value}
+                    >
+                      <Icon id="copy" />
+                      {alternateCopy.label}
+                    </button>
+                  )}
+                </div>
+              </details>
+            </section>
             {children && <div className={styles.shSlot}>{children}</div>}
           </div>
         </div>

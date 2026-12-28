@@ -38,11 +38,8 @@ const content = {
   primary: { label: "Get started", href: DOCS.quickstart },
   alternateCopy: { label: "Copy agent prompt", value: AGENT_PROMPT },
   example: {
-    title: "Run a command",
-    intro: "memory() simulates a shell in your process. No Linux VM or API key needed.",
     file: "example.ts",
-    snippet: quickstart.code.slice(quickstart.code.indexOf("await using")).split(" //")[0],
-    ...quickstart,
+    code: quickstart.code,
   },
 } satisfies SdkHomeContent;
 

@@ -63,12 +63,6 @@ export function mountSdkHome(root: HTMLElement): () => void {
         for (const line of root.querySelectorAll<HTMLElement>("[data-sh-install]")) {
           line.hidden = line.dataset.shInstall !== shManager;
         }
-      } else if (button.matches(`.${styles.shExpand}`)) {
-        const expanded = button.getAttribute("aria-expanded") !== "true";
-        button.setAttribute("aria-expanded", String(expanded));
-        button.textContent = expanded ? "Hide setup" : "Show setup";
-        root.querySelector(`.${styles.shSnippet}`)?.toggleAttribute("hidden", expanded);
-        root.querySelector(`.${styles.shFull}`)?.toggleAttribute("hidden", !expanded);
       } else if (button.dataset.shCopy) {
         void copy(button);
       }
