@@ -548,8 +548,12 @@
   }
 }
 @media (max-width: 385px) {
-  .sdkHome .shString {
-    display: inline;
+  .sdkHome .shDemo pre {
+    padding-inline: 10px;
+  }
+  .sdkHome .shDemo pre code {
+    font-size: 12px;
+    letter-spacing: -0.02em;
   }
   .sdkHome .shFile span::before {
     display: none;

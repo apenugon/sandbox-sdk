@@ -175,7 +175,7 @@ export function SdkHome({ content, children, as: Main = "main" }: SdkHomeProps) 
                 <FilePreview />
               </div>
               <details className={styles.shDemo}>
-                <summary>Install and view TypeScript</summary>
+                <summary>Install, TypeScript &amp; agent prompt</summary>
                 <section className={styles.shInstall}>
                   <h2 className={styles.shSr}>Installation</h2>
                   <div className={styles.shPanel}>

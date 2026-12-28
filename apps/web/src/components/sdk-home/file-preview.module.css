@@ -128,9 +128,11 @@
   vertical-align: -0.04em;
   opacity: 0.68;
 }
-.scene:focus-within .wire::before,
-.scene:focus-within output::after {
+.scene:focus-within .wire::before {
   opacity: 1;
+}
+.scene:focus-within output::after {
+  opacity: 0;
 }
 .hint {
   text-align: center;
