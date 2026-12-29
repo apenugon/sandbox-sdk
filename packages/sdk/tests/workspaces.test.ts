@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -32,6 +40,31 @@ function custom(overrides: Partial<Provider["files"]> = {}): Provider {
 }
 
 describe("save and restore", () => {
+  test("Git reads exact patch paths and empty additions and deletions", async () => {
+    const box = await createSandbox(memory());
+    await box.files.write("gone", "");
+    const edit = await store().begin(box);
+    await box.files.remove("gone");
+    await box.files.write("empty", "");
+    await box.files.write("a\tb\nc", "hi\n");
+    const { changes } = await edit.finish();
+
+    expect(changes).toHaveLength(3);
+
+    for (const item of changes) {
+      if (!("patch" in item)) throw new Error("Expected a text patch");
+
+      const result = spawnSync("git", ["apply", "--numstat", "-z"], {
+        cwd: dir,
+        input: item.patch,
+        encoding: "utf8",
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.endsWith(`\t${item.path.slice("/workspace/".length)}\0`)).toBe(true);
+    }
+  });
+
   test("files, bytes, modes and empty directories survive destruction", async () => {
     const box = await createSandbox(memory(), { key: "app" });
     const bytes = new Uint8Array([0, 255, 128, 10]);
@@ -259,6 +292,28 @@ describe("changes", () => {
     await expect(store().undo(other, change.id)).rejects.toThrow(/another sandbox/);
   });
 
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a directory sync failure cannot reopen a published checkpoint",
+    async () => {
+      const box = await createSandbox(memory());
+      const change = await store().begin(box);
+      await box.files.write("draft", "first");
+      // Permit rename but deny the subsequent directory open for fsync.
+      chmodSync(join(dir, "store"), 0o300);
+
+      try {
+        await expect(change.finish()).rejects.toMatchObject({ code: "outcome_unknown" });
+      } finally {
+        chmodSync(join(dir, "store"), 0o700);
+      }
+
+      const original = await store().inspect(change.id);
+      await box.files.write("draft", "later");
+      await expect(change.finish()).rejects.toThrow(/already finished/);
+      expect(await store().inspect(change.id)).toEqual(original);
+    },
+  );
+
   test("a finish refused for a secret leaves the change open", async () => {
     const box = await createSandbox(memory());
     const change = await store().begin(box);
@@ -270,6 +325,91 @@ describe("changes", () => {
 });
 
 describe("other providers", () => {
+  test("does not descend into provider-owned directories", async () => {
+    const inner = memory();
+
+    const provider = custom({
+      ...inner.files,
+      internal: ["owned"],
+      list: async (id, path) => {
+        if (path === "/workspace/owned") throw new Error("provider directory");
+
+        return inner.files.list(id, path);
+      },
+    });
+
+    const box = await createSandbox({ ...inner, files: provider.files });
+    await box.files.write("draft", "hello");
+    await inner.files.mkdir(box.id, "/workspace/owned");
+    expect((await store().save(box, { quiescent: true })).files).toBe(1);
+  });
+
+  test("rejects a linked workspace root before listing or restoring", async () => {
+    const source = await createSandbox(memory());
+    const save = await store().save(source);
+
+    const provider = custom({
+      stat: async (_id, path) => ({ path, type: "symlink", size: 0, modifiedAt: 1 }),
+    });
+
+    const box = await createSandbox(provider);
+    await expect(store().save(box, { quiescent: true })).rejects.toThrow(/directory/);
+    await expect(store().recover(provider, save.id)).rejects.toThrow(/directory/);
+  });
+
+  test("checks saved modes with stat when listings omit permissions", async () => {
+    const source = await createSandbox(memory());
+    await source.files.write("draft", "hello", { mode: 0o600 });
+    const save = await store().save(source);
+    const inner = memory();
+
+    const provider: Provider = {
+      ...inner,
+      files: {
+        ...inner.files,
+        list: async (id, path) =>
+          (await inner.files.list(id, path)).map((entry) => ({ ...entry, mode: undefined })),
+        write: (id, path, data) => inner.files.write(id, path, data, { mode: 0o644 }),
+      },
+    };
+
+    await expect(store().recover(provider, save.id)).rejects.toThrow(/does not match/);
+    expect(await provider.list({})).toEqual([]);
+    provider.files.write = inner.files.write;
+    const { box } = await store().recover(provider, save.id);
+    expect((await box.files.stat("draft")).mode).toBe(0o600);
+    await box.destroy();
+  });
+
+  test("rejects an unused key before creating a persistent recovery sandbox", async () => {
+    const provider = memory();
+    const source = await createSandbox(provider);
+    const save = await store().save(source);
+    await source.destroy();
+    const options = { key: "new-project", labels: {} };
+    await expect(store().recover(provider, save.id, options)).rejects.toThrow(/key/);
+    expect(await provider.list({})).toEqual([]);
+  });
+
+  test("Memory preserves private root permissions through recovery and undo", async () => {
+    const box = await createSandbox(memory());
+    await box.files.chmod("/workspace", 0o700);
+    const save = await store().save(box);
+    const edit = await store().begin(box);
+    await box.files.chmod("/workspace", 0o755);
+    const change = await edit.finish();
+    expect(change.changes).toContainEqual({
+      kind: "mode",
+      path: "/workspace",
+      before: 0o700,
+      after: 0o755,
+    });
+    await store().undo(box, change.id);
+    expect((await box.files.stat("/workspace")).mode).toBe(0o700);
+    const copy = await store().recover(memory(), save.id);
+    expect((await copy.box.files.stat("/workspace")).mode).toBe(0o700);
+  });
+
   test("need an explicit opt-in, and are refused before any provider call", async () => {
     const provider = custom();
     const box = await createSandbox(provider);

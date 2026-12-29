@@ -54,7 +54,9 @@ function decodeEntry(value: JsonValue): Entry | undefined {
   if (!isJsonObject(value)) return undefined;
   const { kind, path, mode, data: encoded } = value;
 
-  if (!isString(path) || !path.startsWith(`${workspaceRoot}/`) || posix.resolve(path) !== path)
+  if (!isString(path) || posix.resolve(path) !== path) return undefined;
+
+  if (path === workspaceRoot ? kind !== "directory" : !path.startsWith(`${workspaceRoot}/`))
     return undefined;
 
   if (
@@ -134,6 +136,9 @@ async function syncDirectory(path: string) {
   }
 }
 
+/** The rename succeeded. Retrying a finish would overwrite an already visible checkpoint. */
+export class PublishedRecordError extends SandboxError {}
+
 /** Resolves only once the record and its directory entry are on disk. */
 export async function writeRecord(dir: string, record: StoredRecord): Promise<void> {
   const target = fileOf(dir, record.id);
@@ -149,7 +154,18 @@ export async function writeRecord(dir: string, record: StoredRecord): Promise<vo
   const temporary = join(dir, `.${record.id}.${randomUUID()}.tmp`);
   const created = await mkdir(dir, { recursive: true, mode: 0o700 });
 
-  if (created !== undefined) await syncDirectory(dirname(created));
+  if (created !== undefined) {
+    // Persist every new directory entry, including intermediate parents on the first save.
+    let parent = dirname(dir);
+    const firstParent = dirname(created);
+
+    while (parent !== firstParent) {
+      await syncDirectory(parent);
+      parent = dirname(parent);
+    }
+
+    await syncDirectory(firstParent);
+  }
 
   try {
     const handle = await open(temporary, "wx", 0o600);
@@ -169,7 +185,14 @@ export async function writeRecord(dir: string, record: StoredRecord): Promise<vo
     throw error;
   }
 
-  await syncDirectory(dir);
+  try {
+    await syncDirectory(dir);
+  } catch (cause) {
+    throw new PublishedRecordError(
+      `Workspace record ${record.id} is visible, but its durability could not be confirmed. Check the store before continuing.`,
+      { code: "outcome_unknown", cause },
+    );
+  }
 }
 
 function isMissing(error: unknown): error is { code: "ENOENT" } {
@@ -221,9 +244,8 @@ export async function readRecord(dir: string, id: string): Promise<StoredRecord>
   return record;
 }
 
-/** Every record in the store, plus the IDs of damaged ones. A missing directory is an empty store. */
-export async function readAll(dir: string) {
-  const records: StoredRecord[] = [];
+/** Visit one record at a time and return damaged IDs. A missing directory is an empty store. */
+export async function readAll(dir: string, visit: (record: StoredRecord) => void) {
   const broken: string[] = [];
   let names: string[] = [];
 
@@ -239,12 +261,12 @@ export async function readAll(dir: string) {
     if (id === name || !idPattern.test(id)) continue;
 
     try {
-      records.push(await readRecord(dir, id));
+      visit(await readRecord(dir, id));
     } catch (error) {
       if (!(error instanceof SandboxError)) throw error;
       broken.push(id);
     }
   }
 
-  return { records: records.sort((a, b) => a.createdAt - b.createdAt), damaged: broken };
+  return broken;
 }

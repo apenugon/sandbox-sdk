@@ -27,17 +27,36 @@ async function listWorkspace(workspace: ProviderWorkspace): Promise<FileInfo[]> 
     (name) => `${workspaceRoot}/${name}`,
   );
 
-  const infos = await workspace.files.list(workspaceRoot, { recursive: true });
+  const root = await workspace.files.stat(workspaceRoot);
+
+  if (root.type !== "directory" || root.path !== workspaceRoot)
+    throw refuse(workspace, "/workspace must be a directory, not a link or a file.");
+
+  const kept: FileInfo[] = [root];
   const seen = new Set<string>();
+  const pending = [workspaceRoot];
 
-  const kept = infos.filter(
-    ({ path }) => !internal.some((owned) => path === owned || path.startsWith(`${owned}/`)),
-  );
+  for (const dir of pending) {
+    for (const entry of await workspace.files.list(dir)) {
+      const { path } = entry;
 
-  for (const { path } of kept) {
-    if (!inWorkspace(path) || posix.resolve(path) !== path || seen.has(path))
-      throw refuse(workspace, "The provider listed an invalid or repeated path in /workspace.");
-    seen.add(path);
+      if (internal.includes(path)) continue;
+
+      if (
+        !inWorkspace(path) ||
+        posix.dirname(path) !== dir ||
+        posix.resolve(path) !== path ||
+        seen.has(path)
+      )
+        throw refuse(
+          workspace,
+          `The provider listed an invalid or repeated path: ${safeText(workspace.redactor, path)}.`,
+        );
+      seen.add(path);
+      kept.push(entry);
+
+      if (entry.type === "directory") pending.push(path);
+    }
   }
 
   return kept.sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -115,7 +134,7 @@ export async function writeFresh(workspace: LiveWorkspace, tree: Tree): Promise<
   if (workspace.kind === "memory") return restoreTree(workspace, tree);
   const { files, provider, id, redactor } = workspace;
 
-  if ((await listWorkspace(workspace)).length)
+  if ((await listWorkspace(workspace)).length > 1)
     throw refuse(workspace, "The new sandbox's /workspace is not empty, so files could be mixed.");
 
   // Parents sort before their children.
@@ -125,6 +144,7 @@ export async function writeFresh(workspace: LiveWorkspace, tree: Tree): Promise<
 
   for (const { path } of directories)
     try {
+      if (path === workspaceRoot) continue;
       await provider.files.mkdir(id, path);
     } catch (error) {
       throw redactor.error(error, provider.name, id);
@@ -143,6 +163,19 @@ export async function writeFresh(workspace: LiveWorkspace, tree: Tree): Promise<
 
   const { tree: written } = await readPass(workspace, Number.MAX_SAFE_INTEGER);
   const different = changedPaths(tree, written);
+
+  // Some providers report permissions only on stat. Never accept an unverifiable saved mode.
+  for (const { path, mode } of entries) {
+    const entry = written.get(path);
+
+    if (
+      mode !== undefined &&
+      entry &&
+      entry.mode === undefined &&
+      (await files.stat(path)).mode !== mode
+    )
+      different.push(path);
+  }
 
   if (different.length)
     throw refuse(

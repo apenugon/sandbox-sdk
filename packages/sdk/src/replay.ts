@@ -181,7 +181,9 @@ function toReplayEvent(fields: EventFields): ReplayEvent | undefined {
     case "sandbox.preview": {
       const { port } = fields;
 
-      return isInteger(port) ? { type, ...base, port } : undefined;
+      return isInteger(port) || (outcome === "error" && isNumber(port) && Number.isFinite(port))
+        ? { type, ...base, port }
+        : undefined;
     }
 
     case "sandbox.connect":
@@ -289,7 +291,7 @@ export function createRecorder(options: RecorderOptions): Recorder {
         };
       void write();
     },
-    flush,
+    flush: () => closing ?? flush(),
     close: () =>
       (closing ??= (async () => {
         append(JSON.stringify({ end: seq }));

@@ -58,6 +58,8 @@ console.log(result.stdout); // "hello from the sandbox\n"
 
 ## Save a workspace and undo an edit
 
+These APIs require Sandbox SDK 1.8.0 or later. The examples below use Memory. For other compatible providers, stop writers during each capture, including `finish()`, and call `store.save(box, { quiescent: true })` and `store.begin(box, { quiescent: true })`.
+
 - **Persistence.** Call `store.save(box)` before expiry or destruction. Keep the ID and the private host directory. Recover files in a fresh sandbox, even from another process.
 - **Rollback.** Call `store.begin(box)` before an edit and `finish()` on the returned checkpoint afterward. Memory can undo the group unless a later write conflicts. On compatible providers, pause writers and recover the earlier files in a separate sandbox.
 - **Session replay.** Create a recorder with `createRecorder({ file })`, pass `recorder.onEvent` to one sandbox and call `await recorder.close()` when finished. Read the recording offline with `sandbox-sdk replay session.replay --step 1`. Replay never runs commands.

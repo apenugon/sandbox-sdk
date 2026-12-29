@@ -65,7 +65,7 @@ export function captureMemory(workspace: MemoryWorkspace, maxBytes: number): Cap
     throw failure(workspace, "/workspace is a file, not a directory. Nothing was saved.");
 
   for (const [path, node] of nodes) {
-    if (!inWorkspace(path)) continue;
+    if (path !== workspaceRoot && !inWorkspace(path)) continue;
     bytes += node.data?.length ?? 0;
 
     if (bytes > maxBytes) throw tooLarge(workspace, maxBytes);
@@ -79,6 +79,7 @@ export function captureMemory(workspace: MemoryWorkspace, maxBytes: number): Cap
 /** The first path whose parent is not a directory in the same tree. Such a tree cannot be written back. */
 export function findOrphan(tree: Tree): string | undefined {
   for (const path of tree.keys()) {
+    if (path === workspaceRoot) continue;
     const parent = posix.dirname(path);
 
     if (parent !== workspaceRoot && tree.get(parent)?.kind !== "directory") return path;
@@ -262,7 +263,8 @@ export function undoTree(
     const target = before.get(path);
 
     // A path can only come back inside a directory that exists once the undo is done.
-    if (target && !isDirectoryAfterUndo(posix.dirname(path))) conflicts.add(path);
+    if (target && path !== workspaceRoot && !isDirectoryAfterUndo(posix.dirname(path)))
+      conflicts.add(path);
 
     if (target?.kind === "directory" || nodes.get(path)?.data !== null) continue;
 

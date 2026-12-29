@@ -57,6 +57,28 @@ function cli() {
 }
 
 describe("recorder and replay", () => {
+  test("flush joins an in-progress or completed close", async () => {
+    const recorder = createRecorder({ file });
+    await Promise.all([recorder.close(), recorder.flush()]);
+    await recorder.flush();
+    expect((await openReplay(file)).ending).toBe("complete");
+  });
+
+  test("a rejected preview does not lose later operations", async () => {
+    const recorder = createRecorder({ file });
+    const box = await createSandbox(memory(), { onEvent: recorder.onEvent });
+    await expect(box.preview(1.5)).rejects.toThrow();
+    await box.destroy();
+    await recorder.close();
+    const { frames } = await openReplay(file);
+    expect(frames.map(({ event }) => event.type)).toEqual([
+      "sandbox.create",
+      "sandbox.preview",
+      "sandbox.destroy",
+    ]);
+    expect(frames[1]?.event.outcome).toBe("error");
+  });
+
   test("replays every outcome in order and never runs a command", async () => {
     const { calls } = await record();
     expect(calls()).toBe(1);

@@ -5,7 +5,14 @@ import { liveWorkspace, type LiveWorkspace } from "./live-handle.js";
 import type { Provider } from "./provider.js";
 import { isSensitiveText, safeText } from "./sensitive.js";
 import type { CreateOptions, ProviderSandbox, SandboxBase } from "./types.js";
-import { newId, readAll, readRecord, writeRecord, type StoredRecord } from "./workspaces/disk.js";
+import {
+  newId,
+  PublishedRecordError,
+  readAll,
+  readRecord,
+  writeRecord,
+  type StoredRecord,
+} from "./workspaces/disk.js";
 import { captureProvider, writeFresh } from "./workspaces/provider.js";
 import {
   captureMemory,
@@ -74,7 +81,7 @@ export type RecoverOptions = Omit<CreateOptions, "key" | "keyMode" | "locator" |
 
 export interface PendingChange {
   readonly id: string;
-  /** Record the workspace as it is now. If this throws, the change stays open and can be finished again. */
+  /** Record the workspace as it is now. Retry capture failures. If the record was published but syncing failed, inspect it instead. */
   finish(): Promise<ChangeSet>;
 }
 
@@ -100,7 +107,7 @@ export interface WorkspaceStore {
     options?: RecoverOptions,
   ): Promise<{ box: ProviderSandbox<P>; files: number }>;
   list(): Promise<{ saves: SaveInfo[]; changes: ChangeInfo[]; damaged: string[] }>;
-  /** Checkpoint before an edit. Every write until `finish()` counts as part of the change, whoever makes it. */
+  /** Checkpoint before an edit. The diff includes net changes from all writers at `finish()`. */
   begin(box: SandboxBase<unknown>, options?: CaptureOptions): Promise<PendingChange>;
   /** Read a finished change without a sandbox. */
   inspect(changeId: string): Promise<ChangeSet>;
@@ -214,6 +221,9 @@ export function workspaceStore(options: WorkspaceStoreOptions): WorkspaceStore {
     async recover<P extends Provider>(provider: P, id: string, options: RecoverOptions = {}) {
       const record = await readRecord(dir, id);
       const tree = record.kind === "save" ? record.tree : record.before;
+
+      if ("key" in options && options.key !== undefined)
+        invalid("recover needs a new sandbox, not a keyed or existing one. Omit key");
       const box = await createSandbox(provider, options);
 
       // Types cannot stop a caller's wider options object from carrying a key. Never touch, or destroy, theirs.
@@ -243,20 +253,23 @@ export function workspaceStore(options: WorkspaceStoreOptions): WorkspaceStore {
       }
     },
     async list() {
-      const { records, damaged } = await readAll(dir);
       const saves: SaveInfo[] = [];
       const changes: ChangeInfo[] = [];
 
-      for (const record of records) {
+      const damaged = await readAll(dir, (record) => {
         if (record.kind === "save") {
           saves.push(saveInfo(record));
-          continue;
+
+          return;
         }
 
         const { id, label, sandboxId, createdAt } = record;
         const state = record.kind === "change" ? "finished" : "open";
         changes.push({ id, label, sandboxId, createdAt, state });
-      }
+      });
+
+      saves.sort((a, b) => a.createdAt - b.createdAt);
+      changes.sort((a, b) => a.createdAt - b.createdAt);
 
       return { saves, changes, damaged };
     },
@@ -291,7 +304,7 @@ export function workspaceStore(options: WorkspaceStoreOptions): WorkspaceStore {
 
             return changeSet(record);
           } catch (error) {
-            state = "open";
+            state = error instanceof PublishedRecordError ? "finished" : "open";
             throw error;
           }
         },

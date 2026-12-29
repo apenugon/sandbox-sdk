@@ -43,7 +43,8 @@ export class MemoryNodes extends Map<string, MemoryNode> {
   }
 
   private record(path: string) {
-    if (path.startsWith("/workspace/")) this.changedAt.set(path, ++this.revision);
+    if (path === "/workspace" || path.startsWith("/workspace/"))
+      this.changedAt.set(path, ++this.revision);
   }
 }
 

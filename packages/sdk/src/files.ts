@@ -69,6 +69,14 @@ export function wholeFilePatch(
   after: string | undefined,
 ) {
   const lines = (text: string | undefined) => (text ? text.replace(/\n$/, "").split("\n") : []);
+  const quote = (name: string) => (/[\t\r\n"\\]/.test(name) ? JSON.stringify(name) : name);
+  const a = quote(`a/${path}`);
+  const b = quote(`b/${path}`);
+
+  // An empty file needs a Git mode header. A hunk with two empty ranges is invalid.
+  if ((before === undefined && after === "") || (before === "" && after === undefined))
+    return `diff --git ${a} ${b}\n${before === undefined ? "new" : "deleted"} file mode 100644\n`;
+
   const oldLines = lines(before);
   const newLines = lines(after);
 
@@ -76,8 +84,8 @@ export function wholeFilePatch(
     count && !text?.endsWith("\n") ? "\\ No newline at end of file\n" : "";
 
   return [
-    `--- ${before === undefined ? "/dev/null" : `a/${path}`}\n`,
-    `+++ ${after === undefined ? "/dev/null" : `b/${path}`}\n`,
+    `--- ${before === undefined ? "/dev/null" : a}\n`,
+    `+++ ${after === undefined ? "/dev/null" : b}\n`,
     `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@\n`,
     ...oldLines.map((line) => `-${line}\n`),
     noNewline(before, oldLines.length),

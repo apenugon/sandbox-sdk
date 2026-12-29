@@ -15,7 +15,7 @@ import { e2b } from "@opencoredev/sandbox-sdk/e2b";
 
 export async function userWorkspace(userId: string) {
   const box = await createSandbox(e2b({ public: false }), {
-    key: `user:${userId}`,
+    key: `private-v1:user:${userId}`,
     timeoutMs: 8 * 60 * 60_000,
     labels: { app: "workspaces" },
   });
@@ -28,7 +28,9 @@ export async function userWorkspace(userId: string) {
 }
 ```
 
-The first call writes `app/hi.txt`. When a request finds the same sandbox, `box.created` is `false` so edits survive. Use a key that names the owner: `user:<id>`, `project:<id>`, or `chat:<id>`.
+The first call writes `app/hi.txt`. When a request finds the same sandbox, `box.created` is `false` so edits survive. Use a separate key prefix for private sandboxes.
+
+E2B applies `public: false` only when creating a sandbox. Reconnecting with a previously public key leaves its previews public. Use a new key for the private sandbox, migrate any files you need, then retire the old sandbox. Changing the key alone leaves the old one running.
 
 `timeoutMs` is a safety net. If the user never comes back, E2B deletes the sandbox eight hours after it was created.
 
@@ -69,13 +71,16 @@ export async function readPreview(userId: string) {
   }
 
   const preview = await box.preview(3000, { waitMs: 10_000 });
-  const response = await fetch(new URL("/hi.txt", preview.url), { headers: preview.headers });
+  const response = await fetch(new URL("/hi.txt", preview.url), {
+    headers: preview.headers,
+    redirect: "error",
+  });
   if (!response.ok) throw new Error(`Preview returned ${response.status}`);
   return response.text();
 }
 ```
 
-The first request starts Python's file server. Later calls to `readPreview` reuse it and read `Hi` from `/hi.txt`. Keep the private preview headers on your server. To read its output from anywhere, call `box.process("dev").logs()`. See [Dev servers and previews](/guides/dev-servers-and-previews).
+The first request starts Python's file server. Later calls to `readPreview` reuse it and read `Hi` from `/hi.txt`. Keep the private preview headers on your server. Refuse redirects so those headers stay on the original preview host. To read its output from anywhere, call `box.process("dev").logs()`. See [Dev servers and previews](/guides/dev-servers-and-previews).
 
 ## 4. Make concurrent requests safe
 
@@ -95,7 +100,7 @@ import { kv } from "../kv";
 
 export function userWorkspace(userId: string) {
   return createSandbox(e2b({ public: false }), {
-    key: `user:${userId}`,
+    key: `private-v1:user:${userId}`,
     keyMode: "exact",
     locator: {
       get: (key) => kv.get(key),
