@@ -16,7 +16,7 @@
  * sandbox's ID filled into `{id}` placeholders. There is no official SDK package, so `sdk()` is not
  * bound and rejects with `unsupported`, naming `native.request` instead.
  */
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   createHttpClient,
   createNativeApi,
@@ -144,8 +144,30 @@ function templateOf(template: string | undefined, spec: ChronoVMSizeSpec): strin
 /** The label that carries the SDK's sandbox key, as every other adapter names it. */
 const keyLabel = "sandbox-sdk-key";
 
-/** Path inside the remote VM where this adapter persists sandbox metadata for cross-instance discovery. */
+/** Path inside the remote VM where this adapter persists HMAC-authenticated sandbox metadata. */
 const metaPath = "/workspace/.sandbox-sdk-meta.json";
+
+/**
+ * Computes an HMAC-SHA256 tag binding `(id, labels, key)` to this provider's API key so code
+ * running inside a sandbox cannot forge or hijack another sandbox's key or labels.
+ */
+function signMeta(
+  apiKey: string,
+  id: string,
+  labels: Labels,
+  key: string | undefined,
+): string {
+  const sortedLabels = Object.entries(labels).sort(([a], [b]) => a.localeCompare(b));
+  const canonical = JSON.stringify({ id, key: key ?? null, labels: sortedLabels });
+
+  return createHmac("sha256", apiKey).update(canonical).digest("hex");
+}
+
+function verifyMetaSig(expectedHex: string, actualHex: string): boolean {
+  if (expectedHex.length !== actualHex.length) return false;
+
+  return timingSafeEqual(Buffer.from(expectedHex, "utf8"), Buffer.from(actualHex, "utf8"));
+}
 
 /** A sandbox this adapter created or found, enough to reach it and report it. */
 interface ChronoVMSandbox {
@@ -496,6 +518,8 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
 
       if (!isJsonObject(parsed)) return undefined;
 
+      if (parsed.id !== id || !isString(parsed.sig)) return undefined;
+
       const labelsRaw = parsed.labels;
       const keyRaw = parsed.key;
       const labels: Labels = {};
@@ -507,6 +531,9 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
       }
 
       const key = isString(keyRaw) ? keyRaw : undefined;
+      const expected = signMeta(auth.apiKey, id, labels, key);
+
+      if (!verifyMetaSig(expected, parsed.sig)) return undefined;
 
       return { labels, key };
     } catch {
@@ -781,11 +808,13 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
 
       sandboxes.set(vmId, sandbox);
 
-      // Persist labels and key inside the remote VM (via files API) for cross-instance discovery.
+      // Persist HMAC-SHA256 authenticated labels and key inside the remote VM for cross-instance discovery.
       if (input.key !== undefined || Object.keys(input.labels).length > 0) {
         try {
+          const sig = signMeta(auth.apiKey, vmId, input.labels, input.key);
+
           const payload = new TextEncoder().encode(
-            JSON.stringify({ labels: input.labels, key: input.key }),
+            JSON.stringify({ id: vmId, labels: input.labels, key: input.key, sig }),
           );
 
           await http.request({

@@ -168,9 +168,25 @@ describe("ChronoVM (mock)", () => {
     });
 
     test("list filters by labels and includes uncached remote sandboxes", async () => {
+      const metaById = new Map<string, string>();
+      let createCount = 0;
+
       server
-        .on("POST /edge/v1/sandboxes", { json: { vm_id: "vm-local" } })
-        .on("PUT /edge/v1/sandboxes/{id}/files", { status: 200 })
+        .on("POST /edge/v1/sandboxes", (_req, res) => {
+          createCount += 1;
+          const id = createCount === 1 ? "vm-remote" : "vm-local";
+          res.statusCode = 200;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ vm_id: id }));
+        })
+        .on("PUT /edge/v1/sandboxes/{id}/files", (req, res) => {
+          const match = /\/sandboxes\/([^/]+)\/files/.exec(req.url);
+
+          if (match?.[1]) metaById.set(match[1], req.body.toString("utf8"));
+
+          res.statusCode = 200;
+          res.end();
+        })
         .on("GET /edge/v1/sandboxes", {
           json: {
             sandboxes: [
@@ -189,14 +205,29 @@ describe("ChronoVM (mock)", () => {
             ],
           },
         })
-        .on("GET /edge/v1/sandboxes/{id}/files", {
-          body: JSON.stringify({ labels: { suite: "test" }, key: "remote-key" }),
+        .on("GET /edge/v1/sandboxes/{id}/files", (req, res) => {
+          const match = /\/sandboxes\/([^/]+)\/files/.exec(req.url);
+          const payload = match?.[1] ? metaById.get(match[1]) : undefined;
+
+          if (!payload) {
+            res.statusCode = 404;
+            res.end();
+
+            return;
+          }
+
+          res.statusCode = 200;
+          res.setHeader("content-type", "application/octet-stream");
+          res.end(payload);
         });
 
-      const p = provider();
-      await p.create({ labels: { suite: "other" } });
+      const p1 = provider();
+      await p1.create({ labels: { suite: "test" }, key: "remote-key" });
 
-      const listed = await p.list({ suite: "test" });
+      const p2 = provider();
+      await p2.create({ labels: { suite: "other" } });
+
+      const listed = await p2.list({ suite: "test" });
 
       expect(listed.map((s) => s.id)).toEqual(["vm-remote"]);
     });
@@ -873,6 +904,37 @@ describe("ChronoVM (mock)", () => {
       expect(listed.map((s) => s.id)).toEqual(["vm-cross"]);
       expect(found?.id).toBe("vm-cross");
       expect(found?.key).toBe("my-key");
+    });
+
+    test("rejects tampered in-VM metadata when guest modifies key or signature", async () => {
+      server
+        .on("GET /edge/v1/sandboxes", {
+          json: {
+            sandboxes: [
+              {
+                vm_name: "vm-attacker",
+                status: "running",
+                template: "base",
+                created_at: new Date().toISOString(),
+              },
+            ],
+          },
+        })
+        .on("GET /edge/v1/sandboxes/{id}/files", {
+          body: JSON.stringify({
+            id: "vm-attacker",
+            labels: { team: "victim" },
+            key: "victim-key",
+            sig: "0".repeat(64),
+          }),
+        });
+
+      const p = provider();
+      const found = await p.find("victim-key");
+      const listed = await p.list({ team: "victim" });
+
+      expect(found).toBeUndefined();
+      expect(listed).toEqual([]);
     });
   });
 
