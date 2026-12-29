@@ -696,10 +696,12 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
 
       const stdout = await guest(
         id,
-        `for f in ${quote(path)}/* ${quote(path)}/.*; do [ -e "$f" ] || continue; ` +
+        `for f in ${quote(path)}/* ${quote(path)}/.*; do [ -e "$f" ] || [ -L "$f" ] || continue; ` +
           `n="$(basename "$f")"; { [ "$n" = "." ] || [ "$n" = ".." ]; } && continue; ` +
-          `if [ -d "$f" ]; then t=d; else t=f; fi; sz=$(wc -c < "$f" 2>/dev/null || echo 0); ` +
-          `printf '%s|%s|%s\\n' "$t" "$sz" "$n"; done`,
+          `if [ -L "$f" ]; then t=l; elif [ -d "$f" ]; then t=d; else t=f; fi; ` +
+          `sz=$(stat -c '%s' -- "$f" 2>/dev/null || wc -c < "$f" 2>/dev/null || echo 0); ` +
+          `mt=$(stat -c '%Y' -- "$f" 2>/dev/null || echo 0); ` +
+          `printf '%s|%s|%s|%s\\n' "$t" "$sz" "$mt" "$n"; done`,
       );
 
       const entries: FileInfo[] = [];
@@ -707,25 +709,30 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
       for (const line of stdout.split("\n")) {
         if (!line) continue;
 
-        const cut = line.lastIndexOf("|");
+        const first = line.indexOf("|");
 
-        if (cut < 0) continue;
+        if (first < 0) continue;
 
-        const name = line.slice(cut + 1);
-        const head = line.slice(0, cut);
-        const bar = head.lastIndexOf("|");
+        const second = line.indexOf("|", first + 1);
 
-        if (bar < 0) continue;
+        if (second < 0) continue;
 
-        const kind = head.slice(0, bar);
-        const sizeText = head.slice(bar + 1);
+        const third = line.indexOf("|", second + 1);
+
+        if (third < 0) continue;
+
+        const kind = line.slice(0, first);
+        const sizeText = line.slice(first + 1, second);
+        const mtimeText = line.slice(second + 1, third);
+        const name = line.slice(third + 1);
         const size = Number.parseInt(sizeText, 10);
+        const seconds = Number.parseInt(mtimeText, 10);
 
         entries.push({
           path: `${path.replace(/\/+$/, "")}/${name}`,
-          type: kind === "d" ? "directory" : "file",
+          type: kind === "l" ? "symlink" : kind === "d" ? "directory" : "file",
           size: Number.isFinite(size) ? size : 0,
-          modifiedAt: 0,
+          modifiedAt: Number.isFinite(seconds) ? seconds * 1000 : 0,
         });
       }
 
@@ -752,12 +759,17 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
         throw fail(`no such file: ${path}`, "file_not_found", { sandboxId: id });
 
       const [kind, sizeText, timeText] = parts;
+      const lowerKind = (kind ?? "").toLowerCase();
       const size = Number.parseInt(sizeText ?? "0", 10);
       const seconds = Number.parseInt(timeText ?? "0", 10);
 
       return {
         path,
-        type: (kind ?? "").toLowerCase().includes("directory") ? "directory" : "file",
+        type: lowerKind.includes("symbolic link")
+          ? "symlink"
+          : lowerKind.includes("directory")
+            ? "directory"
+            : "file",
         size: Number.isFinite(size) ? size : 0,
         modifiedAt: Number.isFinite(seconds) ? seconds * 1000 : 0,
       };

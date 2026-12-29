@@ -503,7 +503,8 @@ describe("ChronoVM (mock)", () => {
           json: {
             daemon: {
               exit_code: 0,
-              clean_stdout: "f|1024|file1.txt\nf|2048|file2.txt\nd|0|subdir\n__SDK_ERR_SEP__",
+              clean_stdout:
+                "f|1024|1704123456|file1.txt\nf|2048|1704123457|file2.txt\nd|0|1704123458|subdir\nl|12|1704123459|link\n__SDK_ERR_SEP__",
             },
           },
         });
@@ -513,9 +514,69 @@ describe("ChronoVM (mock)", () => {
 
       const entries = await p.files.list("vm-files", "/workspace");
 
-      expect(entries).toHaveLength(3);
+      expect(entries).toHaveLength(4);
+      expect(entries.find((e) => e.path === "/workspace/file1.txt")?.modifiedAt).toBe(
+        1704123456000,
+      );
       expect(entries.some((e) => e.type === "file")).toBe(true);
       expect(entries.some((e) => e.type === "directory")).toBe(true);
+      expect(entries.find((e) => e.path === "/workspace/link")?.type).toBe("symlink");
+    });
+
+    test("read throws file_not_found on 404", async () => {
+      server
+        .on("GET /edge/v1/sandboxes", {
+          json: {
+            sandboxes: [
+              {
+                vm_name: "vm-files",
+                status: "running",
+                template: "base",
+                created_at: new Date().toISOString(),
+              },
+            ],
+          },
+        })
+        .on("GET /edge/v1/sandboxes/{id}/files", { status: 404 });
+
+      const p = provider();
+      await p.create({ labels: {} });
+
+      await expect(p.files.read("vm-files", "/workspace/nope.txt")).rejects.toMatchObject({
+        code: "file_not_found",
+      });
+    });
+
+    test("stat reports symlink type for symbolic links", async () => {
+      server
+        .on("GET /edge/v1/sandboxes", {
+          json: {
+            sandboxes: [
+              {
+                vm_name: "vm-files",
+                status: "running",
+                template: "base",
+                created_at: new Date().toISOString(),
+              },
+            ],
+          },
+        })
+        .on("POST /edge/v1/sandboxes/{id}/exec", {
+          json: {
+            daemon: {
+              exit_code: 0,
+              clean_stdout: "symbolic link|14|1704123459\n__SDK_ERR_SEP__",
+            },
+          },
+        });
+
+      const p = provider();
+      await p.create({ labels: {} });
+
+      const info = await p.files.stat("vm-files", "/workspace/link");
+
+      expect(info.type).toBe("symlink");
+      expect(info.modifiedAt).toBe(1704123459000);
     });
   });
 

@@ -32,6 +32,8 @@ export function mapChronoVMError(
 ): ErrorCode | undefined {
   if (failure.kind !== "status") return undefined;
 
+  if (failure.status === 404 && request.operation.endsWith("/files")) return "file_not_found";
+
   if (failure.status === 409) return "invalid_argument";
 
   if (failure.status === 429) return "quota";
