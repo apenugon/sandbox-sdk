@@ -22,7 +22,7 @@ const provider = chronovm({
   apiKey: process.env.CHRONOVM_API_KEY,
 });
 
-const { sandboxId } = await provider.create({ labels: {} });
+const { id: sandboxId } = await provider.create({ labels: {} });
 
 await provider.exec(sandboxId, {
   command: "echo 'Hello from ChronoVM'",
@@ -49,6 +49,7 @@ chronovm(options?: ChronoVMOptions)
 - **`baseUrl`** (optional) — API base URL. Defaults to `CHRONOVM_BASE_URL`, then `https://chronovm.com`.
 - **`template`** (optional) — Default template for new sandboxes (`base`, `smp-4vcpu`, `smp-8vcpu`).
 - **`requestTimeoutMs`** (optional) — Deadline for each HTTP request. Default: 60 seconds.
+- **`previousApiKeys`** (optional) — Previous API keys accepted when verifying signed in-VM metadata during API key rotation.
 - **`fetch`** (optional) — Custom fetch implementation for testing.
 
 ### Environment variables
@@ -68,7 +69,7 @@ ChronoVM supports the following optional capabilities:
 
 ## API
 
-### `create(input: CreateInput): Promise<{ sandboxId: string }>`
+### `create(input: CreateInput): Promise<SandboxInfo>`
 
 Creates a new sandbox. `input` includes:
 
@@ -91,7 +92,7 @@ Executes a command in the sandbox. `input` includes:
 - **`command`** — Shell command to run
 - **`cwd`** — Working directory (absolute POSIX path)
 - **`env`** — Environment variables
-- **`timeoutMs`** — Deadline for command execution
+- **`timeoutMs`** — Deadline for command execution (up to `600_000 ms` / 10 minutes; larger values reject with `unsupported`)
 - **`onChunk`** — Callback for stdout/stderr output
 
 Returns `{ exitCode: number, timedOut: boolean }`.
@@ -118,9 +119,9 @@ https://<base-url>/edge/app/<port>-<sandbox-id>/
 
 Pauses or resumes a sandbox. Paused sandboxes stop billing until resumed.
 
-### `snapshot(sandboxId: string): Promise<{ snapshotId: string }>`
+### `snapshot(sandboxId: string): Promise<SnapshotInfo>`
 
-Creates a checkpoint of the sandbox. Snapshots capture the VM state.
+Creates a checkpoint of the sandbox and returns `{ id, createdAt }`. Snapshots capture the VM state.
 
 ### `deleteSnapshot(snapshotId: string): Promise<boolean>`
 
@@ -136,9 +137,9 @@ see the sandbox's key and labels. Use `destroy()` to actually stop the VM.
 
 Stops the remote VM and removes all local state. The sandbox is gone from ChronoVM's listing.
 
-### `find(key: string): Promise<string | undefined>`
+### `find(key: string): Promise<SandboxInfo | undefined>`
 
-Finds a sandbox by label key. Returns the sandbox ID if found.
+Finds a sandbox by reuse key. Returns its `SandboxInfo` if found.
 
 ### `list(): Promise<SandboxInfo[]>`
 
@@ -163,7 +164,7 @@ ChronoVM errors are mapped to the SDK's error codes:
 import { chronovm } from "@opencoredev/sandbox-sdk/chronovm";
 
 const provider = chronovm();
-const { sandboxId } = await provider.create({ labels: {} });
+const { id: sandboxId } = await provider.create({ labels: {} });
 
 await provider.exec(sandboxId, {
   command: "python3 script.py",
@@ -180,7 +181,7 @@ await provider.destroy(sandboxId);
 ### Pause and resume
 
 ```ts
-const { sandboxId } = await provider.create({ labels: {} });
+const { id: sandboxId } = await provider.create({ labels: {} });
 
 // ... do work ...
 
@@ -209,7 +210,7 @@ console.log(new TextDecoder().decode(output));
 ### Preview a web server
 
 ```ts
-const { sandboxId } = await provider.create({ labels: {} });
+const { id: sandboxId } = await provider.create({ labels: {} });
 
 // Start a server
 await provider.exec(sandboxId, {

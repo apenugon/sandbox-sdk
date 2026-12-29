@@ -59,12 +59,12 @@ This prints `4`. `await using` destroys the sandbox when the block ends.
 
 | Feature                        | Support     | Notes                                                                    |
 | ------------------------------ | ----------- | ------------------------------------------------------------------------ |
-| Commands                       | Yes         | Buffered stdout/stderr via `/edge/v1/sandboxes/{id}/exec`                |
+| Commands                       | Yes         | Buffered stdout/stderr via `/edge/v1/sandboxes/{id}/exec` (up to `600_000 ms`) |
 | Files                          | Yes         | Native zero-base64 binary `/edge/v1/sandboxes/{id}/files` API            |
 | Preview URLs                   | Yes         | Derivable `https://chronovm.com/edge/app/{port}-{id}/` URLs              |
 | Pause and resume               | Yes         | Full-RAM Merkle sleep (`$0/hr` idle) and ~7 ms wake                      |
 | Snapshots                      | Yes         | `snapshot()` and `deleteSnapshot(id)` via `/edge/v1/snapshots`           |
-| Machine size                   | Yes         | `1–8` vCPU and `256–16384` MiB RAM (`base`, `smp-4vcpu`, `smp-8vcpu`)    |
+| Machine size                   | Yes         | `1–8` vCPU and `512–16384` MiB RAM (`base`, `smp-4vcpu`, `smp-8vcpu`)    |
 | Keys                           | Best-effort | Matched against active sandbox listing                                   |
 
 ## Run commands

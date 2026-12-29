@@ -1086,4 +1086,73 @@ describe("ChronoVM (mock)", () => {
       expect(connected.key).toBe("wkey");
     });
   });
+
+  describe("timeout cap, __proto__ label, and key rotation", () => {
+    test("exec rejects timeoutMs > 600_000 with unsupported", async () => {
+      const p = provider();
+
+      await expect(
+        p.exec("vm-long", {
+          command: "sleep 1",
+          cwd: "/workspace",
+          env: {},
+          timeoutMs: 600_001,
+          onChunk: () => {},
+        }),
+      ).rejects.toMatchObject({ code: "unsupported" });
+    });
+
+    test("fresh provider preserves metadata with __proto__ label and across key rotation", async () => {
+      let storedMeta = "";
+
+      server
+        .on("POST /edge/v1/sandboxes", { json: { vm_id: "vm-rot" } })
+        .on("PUT /edge/v1/sandboxes/{id}/files", (req, res) => {
+          storedMeta = req.body.toString("utf8");
+          res.statusCode = 200;
+          res.end();
+        })
+        .on("GET /edge/v1/sandboxes", {
+          json: {
+            sandboxes: [
+              {
+                vm_name: "vm-rot",
+                status: "running",
+                template: "base",
+                created_at: new Date().toISOString(),
+              },
+            ],
+          },
+        })
+        .on("GET /edge/v1/sandboxes/{id}/files", (_req, res) => {
+          res.statusCode = 200;
+          res.setHeader("content-type", "application/octet-stream");
+          res.end(storedMeta);
+        });
+
+      const labelsWithProto: Record<string, string> = {};
+
+      Object.defineProperty(labelsWithProto, "__proto__", {
+        value: "proto-val",
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+
+      labelsWithProto.env = "prod";
+
+      const pOld = provider({ apiKey: "chronovm_old_key_0123456789" });
+      await pOld.create({ labels: labelsWithProto, key: "rot-key" });
+
+      const pNew = provider({
+        apiKey: "chronovm_new_key_9876543210",
+        previousApiKeys: ["chronovm_old_key_0123456789"],
+      });
+
+      const found = await pNew.find("rot-key");
+      expect(found?.id).toBe("vm-rot");
+      expect(found?.labels.env).toBe("prod");
+      expect(Object.getOwnPropertyDescriptor(found?.labels, "__proto__")?.value).toBe("proto-val");
+    });
+  });
 });

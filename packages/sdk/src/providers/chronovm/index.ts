@@ -55,6 +55,8 @@ export interface ChronoVMOptions {
   baseUrl?: string;
   /** The template new sandboxes start from. Default: chosen from the requested size. */
   template?: string;
+  /** Previous API keys still accepted when verifying in-VM metadata HMACs during key rotation. */
+  previousApiKeys?: readonly string[];
   /** Deadline for each control-plane request in ms. Default: 60 seconds. */
   requestTimeoutMs?: number;
   /** For tests. */
@@ -157,7 +159,7 @@ function signMeta(
   labels: Labels,
   key: string | undefined,
 ): string {
-  const sortedLabels = Object.entries(labels).sort(([a], [b]) => a.localeCompare(b));
+  const sortedLabels = Object.entries(labels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const canonical = JSON.stringify({ id, key: key ?? null, labels: sortedLabels });
 
   return createHmac("sha256", apiKey).update(canonical).digest("hex");
@@ -325,8 +327,15 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
   async function exec(id: string, input: ExecInput): Promise<ExecResult> {
     if (input.signal?.aborted) return { exitCode: null, timedOut: true };
 
-    // ChronoVM takes whole seconds and caps a command at 600; the adapter's own deadline backs it up.
-    const timeoutSecs = Math.max(1, Math.min(600, Math.ceil(input.timeoutMs / 1000)));
+    if (input.timeoutMs > 600_000)
+      throw fail(
+        "ChronoVM supports command timeouts up to 600 seconds (600_000 ms)",
+        "unsupported",
+        { sandboxId: id },
+      );
+
+    // ChronoVM takes whole seconds up to 600; the adapter's own deadline backs it up.
+    const timeoutSecs = Math.max(1, Math.ceil(input.timeoutMs / 1000));
 
     const env = Object.entries(input.env);
 
@@ -520,20 +529,33 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
 
       if (parsed.id !== id || !isString(parsed.sig)) return undefined;
 
+      const sig = parsed.sig;
       const labelsRaw = parsed.labels;
       const keyRaw = parsed.key;
       const labels: Labels = {};
 
       if (isJsonObject(labelsRaw)) {
         for (const [k, v] of Object.entries(labelsRaw)) {
-          if (isString(v)) labels[k] = v;
+          if (isString(v))
+            Object.defineProperty(labels, k, {
+              value: v,
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            });
         }
       }
 
       const key = isString(keyRaw) ? keyRaw : undefined;
-      const expected = signMeta(auth.apiKey, id, labels, key);
+      const verifyKeys = [auth.apiKey, ...(options.previousApiKeys ?? [])];
 
-      if (!verifyMetaSig(expected, parsed.sig)) return undefined;
+      const valid = verifyKeys.some((candidate) => {
+        const trimmed = candidate.trim();
+
+        return trimmed.length > 0 && verifyMetaSig(signMeta(trimmed, id, labels, key), sig);
+      });
+
+      if (!valid) return undefined;
 
       return { labels, key };
     } catch {
