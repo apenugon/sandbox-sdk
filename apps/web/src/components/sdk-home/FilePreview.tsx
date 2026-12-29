@@ -43,7 +43,7 @@ export function FilePreview() {
           </output>
         </div>
       </div>
-      <p id="file-hint" className={styles.hint}>
+      <p id="file-hint" hidden>
         Local preview. No shell runs.
       </p>
     </div>

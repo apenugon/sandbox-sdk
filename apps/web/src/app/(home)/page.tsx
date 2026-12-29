@@ -8,7 +8,6 @@ import { socialImage } from "@/lib/shared";
 
 import { AGENT_PROMPT } from "./agent-prompt";
 import { DOCS, GITHUB, NPM, SCHEMA_IDS } from "./site";
-import { quickstart } from "./quickstart";
 import styles from "./home.module.css";
 
 const title = "Sandbox SDK | Isolated workspaces for users and AI agents";
@@ -36,11 +35,7 @@ const content = {
   description:
     "Run commands, edit files and serve previews with one TypeScript API, locally or in the cloud.",
   primary: { label: "Get started", href: DOCS.quickstart },
-  alternateCopy: { label: "Copy agent prompt", value: AGENT_PROMPT },
-  example: {
-    file: "example.ts",
-    code: quickstart.code,
-  },
+  agentPrompt: AGENT_PROMPT,
 } satisfies SdkHomeContent;
 
 // The app itself, on the homepage only. Free and MIT licensed; no ratings, because

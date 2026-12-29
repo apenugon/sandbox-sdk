@@ -7,8 +7,6 @@ import { initialStars } from "./stars";
 import { icons, type IconName } from "./icons";
 import {
   githubUrl,
-  highlight,
-  installCommands,
   linkProps,
   markUrl,
   sdks,
@@ -43,14 +41,6 @@ function Mark({ slug }: { slug: SdkSlug }) {
       height={24}
     />
   );
-}
-
-function Code({ code }: { code: string }) {
-  return highlight(code).map((token, index) => (
-    <span key={index} className={token.className && styles[token.className]}>
-      {token.text}
-    </span>
-  ));
 }
 
 export interface SdkHomeProps {
@@ -135,7 +125,7 @@ export function BlogLayout({ children }: { children: ReactNode }) {
 }
 
 export function SdkHome({ content, children, as: Main = "main" }: SdkHomeProps) {
-  const { slug, example, alternateCopy } = content;
+  const { slug, agentPrompt } = content;
 
   return (
     <div className={styles.sdkHome} data-sdk={slug}>
@@ -174,82 +164,19 @@ export function SdkHome({ content, children, as: Main = "main" }: SdkHomeProps) 
               <div id="sdk-example" tabIndex={-1}>
                 <FilePreview />
               </div>
-              <details className={styles.shDemo}>
-                <summary>Install, TypeScript &amp; agent prompt</summary>
-                <section className={styles.shInstall}>
-                  <h2 className={styles.shSr}>Installation</h2>
-                  <div className={styles.shPanel}>
-                    <div className={styles.shTabs} role="group" aria-label="Package manager">
-                      {installCommands(slug).map(({ manager }, index) => (
-                        <button
-                          key={manager}
-                          type="button"
-                          data-sh-manager={manager}
-                          aria-pressed={index === 0}
-                        >
-                          {manager}
-                        </button>
-                      ))}
-                    </div>
-                    {installCommands(slug).map(({ manager, command }, index) => (
-                      <div
-                        key={manager}
-                        className={styles.shShell}
-                        data-sh-install={manager}
-                        hidden={index !== 0}
-                      >
-                        <span aria-hidden="true">$</span>
-                        <code>{command}</code>
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      className={styles.shCopyBtn}
-                      data-sh-copy="install"
-                      aria-label="Copy install command"
-                      title="Copy install command"
-                    >
-                      <Icon id="copy" />
-                    </button>
-                  </div>
-                </section>
-                <div className={styles.shPanel}>
-                  <div className={styles.shFile}>
-                    <span>{example.file}</span>
-                    <button
-                      type="button"
-                      className={styles.shCopyBtn}
-                      data-sh-copy="example"
-                      data-sh-value={example.code}
-                      aria-label="Copy example"
-                      title="Copy example"
-                    >
-                      <Icon id="copy" />
-                    </button>
-                  </div>
-                  <pre id="sdk-example-code" tabIndex={0} aria-label="Original TypeScript example">
-                    <code>
-                      <Code code={example.code} />
-                    </code>
-                  </pre>
-                </div>
-                <div className={styles.shNote}>
-                  <p>
-                    The example uses <code>memory()</code> and the original “Hi” text.
-                  </p>
-                  {alternateCopy && (
-                    <button
-                      type="button"
-                      className={styles.shAlternate}
-                      data-sh-copy="alternate"
-                      data-sh-value={alternateCopy.value}
-                    >
-                      <Icon id="copy" />
-                      {alternateCopy.label}
-                    </button>
-                  )}
-                </div>
-              </details>
+              <div className={styles.shPrompt}>
+                <button type="button" data-sh-copy="alternate" aria-label="Copy agent prompt">
+                  Copy agent prompt
+                </button>
+                <span role="status" />
+                <textarea
+                  hidden
+                  readOnly
+                  aria-label="Agent prompt for manual copying"
+                  defaultValue={agentPrompt}
+                  rows={3}
+                />
+              </div>
             </section>
             {children && <div className={styles.shSlot}>{children}</div>}
           </div>
@@ -257,7 +184,6 @@ export function SdkHome({ content, children, as: Main = "main" }: SdkHomeProps) 
       </Main>
 
       <SiteFooter />
-      <div className={styles.shMessage} role="status" />
       <SdkHomeMount />
     </div>
   );
