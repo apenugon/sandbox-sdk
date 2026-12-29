@@ -761,7 +761,6 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
     },
 
     async close(id) {
-      await kill(id);
       forget(id);
     },
   };

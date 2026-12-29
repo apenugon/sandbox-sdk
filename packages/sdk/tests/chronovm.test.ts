@@ -645,6 +645,23 @@ describe("ChronoVM (mock)", () => {
 
       await p.destroy("gone");
     });
+
+    test("close releases local handle state without stopping the remote VM", async () => {
+      let stopped = false;
+
+      server.on("POST /edge/v1/sandboxes/{id}/stop", (_req, res) => {
+        stopped = true;
+        res.statusCode = 200;
+        res.end();
+      });
+
+      const p = provider();
+      const info = await p.create({ labels: { role: "worker" } });
+
+      await p.close?.(info.id);
+
+      expect(stopped).toBe(false);
+    });
   });
 
   describe("native API", () => {
