@@ -164,17 +164,19 @@ export async function writeFresh(workspace: LiveWorkspace, tree: Tree): Promise<
   const { tree: written } = await readPass(workspace, Number.MAX_SAFE_INTEGER);
   const different = changedPaths(tree, written);
 
-  // Some providers report permissions only on stat. Never accept an unverifiable saved mode.
-  for (const { path, mode } of entries) {
+  // If neither listing nor stat reports permissions, require a successful chmod instead.
+  // Directories and providers without native write modes already ran chmod above.
+  for (const { path, mode, kind } of entries) {
     const entry = written.get(path);
 
-    if (
-      mode !== undefined &&
-      entry &&
-      entry.mode === undefined &&
-      (await files.stat(path)).mode !== mode
-    )
-      different.push(path);
+    if (mode === undefined || !entry || entry.mode !== undefined) continue;
+    const actual = (await files.stat(path)).mode;
+
+    if (actual !== undefined) {
+      if (actual !== mode) different.push(path);
+    } else if (kind === "file" && provider.files.writeSupportsMode) {
+      await files.chmod(path, mode);
+    }
   }
 
   if (different.length)

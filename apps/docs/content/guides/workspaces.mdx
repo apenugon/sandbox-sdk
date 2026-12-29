@@ -61,7 +61,7 @@ Pause other writers. The checkpoint compares the two captures. It includes net c
 
 ### Provider requirements
 
-Memory simulates commands. For real execution, stop writers before each capture, including `finish()`, and pass `{ quiescent: true }` to `store.save` and `store.begin`. Two matching reads help spot movement but cannot lock a running application. Use a provider with complete recursive file access, reliable file types, byte reads and compatible permissions. Recovery needs a new empty workspace. It checks the result and attempts to destroy a failed copy. Provider operations can incur usage charges.
+Memory simulates commands. For real execution, stop writers before each capture, including `finish()`, and pass `{ quiescent: true }` to `store.save` and `store.begin`. Two matching reads help spot movement but cannot lock a running application. Use a provider with complete recursive file access, reliable file types, byte reads and compatible permissions. Recovery needs a new empty workspace. It reads back the files and checks reported permissions. If the provider omits permission metadata, recovery requires a successful permission change but cannot verify the resulting bits. It attempts to destroy a failed copy. Provider operations can incur usage charges.
 
 ## Try an invitation expiry fix
 

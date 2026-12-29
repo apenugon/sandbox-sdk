@@ -381,6 +381,34 @@ describe("other providers", () => {
     await box.destroy();
   });
 
+  test("a provider with no mode metadata must still apply saved permissions", async () => {
+    const source = await createSandbox(memory());
+    await source.files.write("draft", "hello", { mode: 0o600 });
+    const save = await store().save(source);
+    const inner = memory();
+
+    const provider: Provider = {
+      ...inner,
+      files: {
+        ...inner.files,
+        list: async (id, path) =>
+          (await inner.files.list(id, path)).map((entry) => ({ ...entry, mode: undefined })),
+        stat: async (id, path) => ({ ...(await inner.files.stat(id, path)), mode: undefined }),
+        write: (id, path, data) => inner.files.write(id, path, data, { mode: 0o644 }),
+      },
+    };
+
+    const { box } = await store().recover(provider, save.id);
+    expect((await inner.files.stat(box.id, "/workspace/draft")).mode).toBe(0o600);
+    await box.destroy();
+    provider.files.chmod = async () => {
+      throw new Error("permission change refused");
+    };
+
+    await expect(store().recover(provider, save.id)).rejects.toThrow(/permission change refused/);
+    expect(await provider.list({})).toEqual([]);
+  });
+
   test("rejects an unused key before creating a persistent recovery sandbox", async () => {
     const provider = memory();
     const source = await createSandbox(provider);
