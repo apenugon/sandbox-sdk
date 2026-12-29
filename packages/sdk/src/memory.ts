@@ -9,6 +9,7 @@ import type {
   NativeProcess,
 } from "./provider.js";
 import { SandboxError } from "./errors.js";
+import { MemoryNodes, registerMemory, type MemoryNode as Node } from "./live-handle.js";
 import { setLongTimeout } from "./retry.js";
 
 export interface CommandContext {
@@ -28,16 +29,9 @@ export interface CommandContext {
 
 export type CommandHandler = (context: CommandContext) => number | Promise<number>;
 
-/** `mode` holds POSIX permission bits; `stat -c %a` and `chmod` read and set them. */
-interface Node {
-  data: Uint8Array | null;
-  modifiedAt: number;
-  mode: number;
-}
-
 interface Machine {
   info: SandboxInfo;
-  nodes: Map<string, Node>;
+  nodes: MemoryNodes;
   env: Record<string, string>;
   processes: Map<number, { controller: AbortController; result: Promise<ExecResult> }>;
   nextPid: number;
@@ -104,16 +98,20 @@ export function memory(options: MemoryOptions = {}): Provider<MemoryNative, "net
 
   function mkdir(id: string, path: string) {
     const m = machine(id);
+    const missing: string[] = [];
 
+    // Check every ancestor before creating any, so a refused path leaves no directory inside a file.
     for (let dir = posix.resolve("/", path); ; dir = posix.dirname(dir)) {
       const existing = m.nodes.get(dir);
 
       if (existing?.data) throw fail(`${dir} is not a directory`, "invalid_argument");
 
-      if (!existing) m.nodes.set(dir, { data: null, modifiedAt: now(), mode: 0o755 });
+      if (!existing) missing.push(dir);
 
       if (dir === "/") break;
     }
+
+    for (const dir of missing) m.nodes.set(dir, { data: null, modifiedAt: now(), mode: 0o755 });
   }
 
   const files: Provider["files"] = {
@@ -138,9 +136,12 @@ export function memory(options: MemoryOptions = {}): Provider<MemoryNative, "net
     },
     async write(id, path, data, options) {
       const m = machine(id);
-      mkdir(id, posix.dirname(path));
       const key = posix.resolve("/", path);
       const existing = m.nodes.get(key);
+
+      // Replacing a directory would strand the files in it.
+      if (existing?.data === null) throw fail(`${path} is a directory`, "invalid_argument");
+      mkdir(id, posix.dirname(key));
       m.nodes.set(key, {
         data: data.slice(),
         modifiedAt: Math.max(now(), (existing?.modifiedAt ?? 0) + 1),
@@ -646,7 +647,7 @@ export function memory(options: MemoryOptions = {}): Provider<MemoryNative, "net
 
       machines.set(id, {
         info,
-        nodes: new Map(),
+        nodes: new MemoryNodes(),
         env: { ...input.env },
         processes: new Map(),
         nextPid: 100,
@@ -740,6 +741,8 @@ export function memory(options: MemoryOptions = {}): Provider<MemoryNative, "net
       };
     },
   };
+
+  registerMemory(provider, (id) => machines.get(id)?.nodes);
 
   return provider;
 }

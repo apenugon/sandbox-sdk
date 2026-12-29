@@ -125,6 +125,11 @@ export default defineConfig({
               icon: "flask-conical",
             },
             {
+              label: "Save, roll back and replay",
+              root: "/guides/workspaces",
+              icon: "folder",
+            },
+            {
               label: "Machine size and network",
               root: "/guides/machine-size-and-network",
               icon: "gauge",

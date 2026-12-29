@@ -63,7 +63,11 @@ export interface Files {
 }
 
 /** A unified diff hunk that replaces a whole file. undefined content means the file is absent. */
-function wholeFilePatch(path: string, before: string | undefined, after: string | undefined) {
+export function wholeFilePatch(
+  path: string,
+  before: string | undefined,
+  after: string | undefined,
+) {
   const lines = (text: string | undefined) => (text ? text.replace(/\n$/, "").split("\n") : []);
   const oldLines = lines(before);
   const newLines = lines(after);
