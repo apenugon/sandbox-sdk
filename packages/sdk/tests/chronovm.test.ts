@@ -85,24 +85,29 @@ describe("ChronoVM (mock)", () => {
     });
 
     test("find returns sandbox by key", async () => {
-      server.on("GET /edge/v1/sandboxes", {
-        json: {
-          sandboxes: [
-            {
-              vm_name: "vm-keyed",
-              status: "running",
-              template: "base",
-              created_at: new Date().toISOString(),
-            },
-          ],
-        },
-      });
+      server
+        .on("POST /edge/v1/sandboxes", { json: { vm_id: "vm-keyed" } })
+        .on("PUT /edge/v1/sandboxes/{id}/files", { status: 200 })
+        .on("GET /edge/v1/sandboxes", {
+          json: {
+            sandboxes: [
+              {
+                vm_name: "vm-keyed",
+                status: "running",
+                template: "base",
+                created_at: new Date().toISOString(),
+              },
+            ],
+          },
+        });
 
       const p = provider();
+      await p.create({ labels: { app: "demo" }, key: "test-key" });
+
       const found = await p.find("test-key");
 
-      // find() depends on labels being persisted; this test documents current behavior
-      expect(found === undefined || found.id === "vm-keyed").toBe(true);
+      expect(found?.id).toBe("vm-keyed");
+      expect(found?.key).toBe("test-key");
     });
 
     test("connect by ID reads from list", async () => {
@@ -162,25 +167,51 @@ describe("ChronoVM (mock)", () => {
       expect(listed.map((s) => s.id)).toContain("vm-2");
     });
 
-    test("list filters by labels", async () => {
-      server.on("GET /edge/v1/sandboxes", {
-        json: {
-          sandboxes: [
-            {
-              vm_name: "vm-filtered",
-              status: "running",
-              template: "base",
-              created_at: new Date().toISOString(),
-            },
-          ],
-        },
-      });
+    test("list filters by labels and includes uncached remote sandboxes", async () => {
+      server
+        .on("POST /edge/v1/sandboxes", { json: { vm_id: "vm-local" } })
+        .on("PUT /edge/v1/sandboxes/{id}/files", { status: 200 })
+        .on("GET /edge/v1/sandboxes", {
+          json: {
+            sandboxes: [
+              {
+                vm_name: "vm-local",
+                status: "running",
+                template: "base",
+                created_at: new Date().toISOString(),
+              },
+              {
+                vm_name: "vm-remote",
+                status: "running",
+                template: "base",
+                created_at: new Date().toISOString(),
+              },
+            ],
+          },
+        })
+        .on("GET /edge/v1/sandboxes/{id}/files", {
+          body: JSON.stringify({ labels: { suite: "test" }, key: "remote-key" }),
+        });
 
       const p = provider();
+      await p.create({ labels: { suite: "other" } });
+
       const listed = await p.list({ suite: "test" });
 
-      // Filtering depends on labels being set on the sandbox; this test documents current behavior
-      expect(Array.isArray(listed)).toBe(true);
+      expect(listed.map((s) => s.id)).toEqual(["vm-remote"]);
+    });
+
+    test("connect throws not_found when cached sandbox was destroyed externally", async () => {
+      server
+        .on("POST /edge/v1/sandboxes", { json: { vm_id: "vm-gone-ext" } })
+        .on("GET /edge/v1/sandboxes", { json: { sandboxes: [] } });
+
+      const p = provider();
+      await p.create({ labels: {} });
+
+      await expect(p.connect("vm-gone-ext")).rejects.toMatchObject({
+        code: "not_found",
+      });
     });
   });
 
@@ -802,9 +833,16 @@ describe("ChronoVM (mock)", () => {
   });
 
   describe("fresh provider instance discovery (finding 5)", () => {
-    test("second fresh chronovm() instance can find(key) a VM created by the first", async () => {
+    test("second fresh chronovm() instance discovers VM key and labels via in-VM files API", async () => {
+      let storedMeta = "";
+
       server
         .on("POST /edge/v1/sandboxes", { json: { vm_id: "vm-cross" } })
+        .on("PUT /edge/v1/sandboxes/{id}/files", (req, res) => {
+          storedMeta = req.body.toString("utf8");
+          res.statusCode = 200;
+          res.end();
+        })
         .on("GET /edge/v1/sandboxes", {
           json: {
             sandboxes: [
@@ -816,25 +854,71 @@ describe("ChronoVM (mock)", () => {
               },
             ],
           },
+        })
+        .on("GET /edge/v1/sandboxes/{id}/files", (_req, res) => {
+          res.statusCode = 200;
+          res.setHeader("content-type", "application/octet-stream");
+          res.end(storedMeta);
         });
 
-      // First instance creates the sandbox
       const p1 = provider();
       const info = await p1.create({ labels: { team: "alpha" }, key: "my-key" });
       expect(info.id).toBe("vm-cross");
 
-      // Second fresh instance should be able to find it via list
+      // Second fresh instance discovers both key and labels from inside the remote VM.
       const p2 = provider();
       const listed = await p2.list({ team: "alpha" });
+      const found = await p2.find("my-key");
 
-      // The second instance may or may not find it depending on metadata file availability,
-      // but it should not throw. If metadata was written, it should find it.
-      expect(Array.isArray(listed)).toBe(true);
+      expect(listed.map((s) => s.id)).toEqual(["vm-cross"]);
+      expect(found?.id).toBe("vm-cross");
+      expect(found?.key).toBe("my-key");
+    });
+  });
+
+  describe("exec abort handling", () => {
+    test("aborted in-flight exec kills remote process group and settles as timedOut", async () => {
+      const controller = new AbortController();
+      let execCalls = 0;
+
+      server
+        .on("POST /edge/v1/sandboxes", { json: { vm_id: "vm-abort" } })
+        .on("POST /edge/v1/sandboxes/{id}/exec", (_req, res) => {
+          execCalls += 1;
+
+          if (execCalls === 1) {
+            controller.abort();
+            res.statusCode = 200;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ daemon: { exit_code: 0, clean_stdout: "__SDK_ERR_SEP__" } }));
+
+            return;
+          }
+
+          res.statusCode = 200;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ daemon: { exit_code: 0, clean_stdout: "" } }));
+        });
+
+      const p = provider();
+      await p.create({ labels: {} });
+
+      const result = await p.exec("vm-abort", {
+        command: "sleep 60",
+        cwd: "/workspace",
+        env: {},
+        timeoutMs: 30_000,
+        signal: controller.signal,
+        onChunk: () => {},
+      });
+
+      expect(result).toEqual({ exitCode: null, timedOut: true });
+      expect(execCalls).toBe(2);
     });
   });
 
   describe("snapshot expiresInMs (finding 7)", () => {
-    test("snapshot with expiresInMs throws unsupported", async () => {
+    test("snapshot with positive expiresInMs throws unsupported", async () => {
       server
         .on("GET /edge/v1/sandboxes", {
           json: {
@@ -858,6 +942,31 @@ describe("ChronoVM (mock)", () => {
       await expect(
         p.snapshot?.("vm-snap-exp", { expiresInMs: 5000 }),
       ).rejects.toMatchObject({ code: "unsupported" });
+    });
+
+    test("snapshot with expiresInMs: 0 succeeds (no expiry)", async () => {
+      server
+        .on("GET /edge/v1/sandboxes", {
+          json: {
+            sandboxes: [
+              {
+                vm_name: "vm-snap-zero",
+                status: "running",
+                template: "base",
+                created_at: new Date().toISOString(),
+              },
+            ],
+          },
+        })
+        .on("POST /edge/v1/sandboxes/{id}/checkpoint", {
+          json: { daemon: { ckpt_id: "snap-zero" } },
+        });
+
+      const p = provider();
+      await p.create({ labels: {} });
+
+      const snap = await p.snapshot?.("vm-snap-zero", { expiresInMs: 0 });
+      expect(snap?.id).toBe("snap-zero");
     });
 
     test("snapshot without expiresInMs works normally", async () => {

@@ -73,11 +73,11 @@ ChronoVM supports the following optional capabilities:
 Creates a new sandbox. `input` includes:
 
 - **`labels`** — Required; metadata tags for the sandbox
-- **`size`** (optional) — `"small"`, `"medium"`, `"large"`, or `{ cpu, memoryMb }`
+- **`size`** (optional) — `"small"`, `"medium"`, `"large"`, or `{ cpu, memoryMb }` (`1–8` vCPUs, `512–16384` MiB; `diskGb` is unsupported)
 - **`env`** (optional) — Environment variables for the sandbox
-- **`idleTimeoutMs`** (optional) — Auto-kill after idle time
-- **`timeoutMs`** (optional) — Hard deadline for sandbox lifetime
 - **`from`** (optional) — Template or snapshot ID to start from
+
+`idleTimeoutMs` and `timeoutMs` are not supported and reject with `SandboxError` code `unsupported`.
 
 Example sizes:
 - `base` — 1 vCPU, 2 GiB memory
