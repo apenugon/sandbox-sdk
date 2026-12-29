@@ -10,7 +10,8 @@ const secretFile =
  */
 const secretText = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'`$<{]+:[^\s/@"'`$<{]+@/i,
+  // Start at the delimiter. Scanning for a scheme at each word boundary rescans long dotted text.
+  /:\/\/[^\s/:@"'`$<{]+:[^\s/@"'`$<{]+@/i,
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)[-_][A-Za-z0-9_-]{12,}/,
   /\bsk-[A-Za-z0-9]{20,}/,
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,})/,

@@ -94,6 +94,12 @@ export function memory(options: MemoryOptions = {}): Provider<MemoryNative, "net
     return value;
   };
 
+  function setMode(id: string, path: string, mode: number) {
+    // Route permission changes through the same revision tracking as writes.
+    const absolute = posix.resolve("/", path);
+    machine(id).nodes.set(absolute, { ...node(id, absolute), mode });
+  }
+
   const now = () => Date.now();
 
   function mkdir(id: string, path: string) {
@@ -188,7 +194,7 @@ export function memory(options: MemoryOptions = {}): Provider<MemoryNative, "net
       mkdir(id, path);
     },
     async chmod(id, path, mode) {
-      node(id, path).mode = mode;
+      setMode(id, path, mode);
     },
   };
 
@@ -522,7 +528,7 @@ export function memory(options: MemoryOptions = {}): Provider<MemoryNative, "net
             return;
           }
 
-          for (const path of args.slice(1)) node(id, posix.resolve(cwd, path)).mode = mode;
+          for (const path of args.slice(1)) setMode(id, posix.resolve(cwd, path), mode);
           exitCode = 0;
 
           return;

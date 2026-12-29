@@ -471,6 +471,37 @@ describe("a workspace that could not be read back", () => {
 });
 
 describe("paths touched after finish()", () => {
+  test.each(["api", "shell"])(
+    "a later %s chmod round trip blocks the entire undo",
+    async (client) => {
+      const provider = memory();
+      await using box = await createSandbox(provider);
+      const workspace = store();
+      await box.files.write("existing", "before", { mode: 0o644 });
+      const change = await workspace.begin(box);
+      await box.files.chmod("existing", 0o600);
+      await box.files.write("new", "keep", { mode: 0o600 });
+      const { id } = await change.finish();
+      const other = await connectSandbox(provider, box.id);
+
+      try {
+        if (client === "api") {
+          await other.files.chmod("new", 0o640);
+          await other.files.chmod("new", 0o600);
+        } else {
+          expect((await other.run("chmod 640 existing")).ok).toBe(true);
+          expect((await other.run("chmod 600 existing")).ok).toBe(true);
+        }
+
+        expect(await workspace.undo(box, id)).toMatchObject({ kind: "conflict" });
+        expect((await box.files.stat("existing")).mode).toBe(0o600);
+        expect(await box.files.read("new")).toBe("keep");
+      } finally {
+        await other.close();
+      }
+    },
+  );
+
   test.each([
     ["the deleted file", "old/gone.txt", "old/gone.txt", ["/workspace/old/gone.txt"]],
     ["its folder", "old/other.txt", "old", ["/workspace/old"]],
@@ -602,6 +633,7 @@ describe("credential detection", () => {
     `const token = "${random}";`,
     `password: '${random}'`,
     `API_KEY=${random}`,
+    `${"custom".repeat(10)}://user:${random}@example.invalid`,
     `secret = ${random}(old)`,
     `token = SG.${random}.${random}`,
     `token=eyJhbGciOi1.eyJzdWIiOi2.${random}`,
@@ -633,6 +665,8 @@ describe("credential detection", () => {
 
   test("stays fast on text made to backtrack", () => {
     for (const unit of [
+      "a.",
+      "a-",
       "token ",
       "token||",
       "token: ",
