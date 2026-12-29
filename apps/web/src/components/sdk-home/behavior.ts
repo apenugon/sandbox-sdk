@@ -38,7 +38,7 @@ export function mountSdkHome(root: HTMLElement): () => void {
       reset();
 
       if (!ok) {
-        status.textContent = "Copy failed. Copy the selected prompt manually.";
+        status.textContent = "Copy failed. Copy the selected text.";
         field.hidden = false;
         field.focus({ preventScroll: true });
         field.select();

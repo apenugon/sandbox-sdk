@@ -174,7 +174,7 @@ export function SdkHome({ content, children, as: Main = "main" }: SdkHomeProps) 
                   readOnly
                   aria-label="Agent prompt for manual copying"
                   defaultValue={agentPrompt}
-                  rows={3}
+                  rows={4}
                 />
               </div>
             </section>
