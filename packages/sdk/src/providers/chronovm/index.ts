@@ -17,6 +17,7 @@
  * bound and rejects with `unsupported`, naming `native.request` instead.
  */
 import { randomUUID } from "node:crypto";
+import { writeFileSync, readFileSync, existsSync } from "node:fs";
 import {
   createHttpClient,
   createNativeApi,
@@ -31,6 +32,7 @@ import {
   type Preview,
   type Provider,
   type SandboxInfo,
+  type SnapshotOptions,
 } from "../../provider.js";
 import { isJsonObject } from "../../shared/json.js";
 import { quote } from "../../shared/shell.js";
@@ -99,9 +101,14 @@ function offerList(): string {
     .join(", ");
 }
 
-/** The size a `CreateInput.size` asks for, as one of ChronoVM's size names. Fails closed on a miss. */
-function sizeOf(size: NonNullable<CreateInput["size"]>): ChronoVMSize {
-  if (isString(size)) return presets[size];
+interface ChronoVMSizeSpec {
+  readonly cpu: number;
+  readonly memoryMb: number;
+}
+
+/** The size a `CreateInput.size` asks for, in vCPUs and MiB. Rejects diskGb and out-of-range shapes. */
+function sizeOf(size: NonNullable<CreateInput["size"]>): ChronoVMSizeSpec {
+  if (isString(size)) return sizes[presets[size]];
 
   if (size.diskGb !== undefined)
     throw fail(
@@ -109,24 +116,24 @@ function sizeOf(size: NonNullable<CreateInput["size"]>): ChronoVMSize {
       "unsupported",
     );
 
-  const match = sizeNames.find(
-    (name) => sizes[name].cpu === size.cpu && sizes[name].memoryMb === size.memoryMb,
-  );
-
-  if (!match)
+  if (!isWholeNumber(size.cpu) || size.cpu < 1 || size.cpu > 8)
     throw fail(
-      `No size has ${size.cpu} vCPU / ${size.memoryMb} MiB. ChronoVM offers ${offerList()}`,
+      `Unsupported CPU count ${size.cpu}. ChronoVM supports 1 to 8 vCPUs (${offerList()})`,
       "unsupported",
     );
 
-  return match;
+  if (!isWholeNumber(size.memoryMb) || size.memoryMb < 512 || size.memoryMb > 16_384)
+    throw fail(
+      `Unsupported memory ${size.memoryMb} MiB. ChronoVM supports 512 to 16384 MiB (${offerList()})`,
+      "unsupported",
+    );
+
+  return { cpu: size.cpu, memoryMb: size.memoryMb };
 }
 
 /** Template selection based on resource requests, mirroring the computesdk provider. */
-function templateOf(template: string | undefined, size: ChronoVMSize): string {
+function templateOf(template: string | undefined, spec: ChronoVMSizeSpec): string {
   if (template) return template;
-
-  const spec = sizes[size];
 
   if (spec.cpu >= 6 || spec.memoryMb > 8192) return "smp-8vcpu";
 
@@ -137,6 +144,9 @@ function templateOf(template: string | undefined, size: ChronoVMSize): string {
 
 /** The label that carries the SDK's sandbox key, as every other adapter names it. */
 const keyLabel = "sandbox-sdk-key";
+
+/** Path inside the VM where this adapter persists sandbox metadata for cross-instance discovery. */
+const metaPath = "/tmp/.sandbox-sdk-meta.json";
 
 /** A sandbox this adapter created or found, enough to reach it and report it. */
 interface ChronoVMSandbox {
@@ -299,9 +309,15 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
 
     const env = Object.entries(input.env);
 
-    let inner = input.command;
+    // Build the command in the correct order:
+    // 1. Apply stdin (pipes into the subshell, not into cd/export)
+    // 2. Wrap with cd (cwd)
+    // 3. Prepend export for env vars
+    let cmd = input.command;
 
-    if (input.cwd) inner = `cd ${quote(input.cwd)} && ${inner}`;
+    if (input.stdin !== undefined) cmd = `printf '%s' ${quote(input.stdin)} | (${cmd})`;
+
+    if (input.cwd) cmd = `cd ${quote(input.cwd)} && (${cmd})`;
 
     if (env.length > 0) {
       const prefix = env
@@ -315,29 +331,46 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
         })
         .join("; ");
 
-      inner = `${prefix}; ${inner}`;
+      cmd = `${prefix}; ${cmd}`;
     }
-
-    if (input.stdin !== undefined) inner = `printf '%s' ${quote(input.stdin)} | ${inner}`;
 
     // The computesdk wrapper: run the command with stderr to a temp file, then print the separator
     // and the captured stderr, so one round-trip carries both streams.
     const separator = "__SDK_ERR_SEP__";
+    const runId = randomUUID().slice(0, 13).replace(/-/g, "");
+    const pgFile = `/tmp/.sdk_pg_${runId}`;
 
+    // Record PID so we can kill the process group on abort/timeout.
     const wrapped =
-      `__ef=/tmp/.sdk_err_$$; (${inner}) 2>"$__ef"; __rc=$?; ` +
-      `printf '${separator}'; cat "$__ef" 2>/dev/null; rm -f "$__ef"; exit $__rc`;
+      `echo $$ > ${pgFile}; ` +
+      `__ef=/tmp/.sdk_err_$$; (${cmd}) 2>"$__ef"; __rc=$?; ` +
+      `printf '${separator}'; cat "$__ef" 2>/dev/null; rm -f "$__ef" ${pgFile}; exit $__rc`;
 
     const raw = await http.json({
       method: "POST",
       ...sandboxPath(id, "/exec"),
       body: { cmd: wrapped, timeout_secs: timeoutSecs },
       timeoutMs: Math.max(input.timeoutMs + 30_000, requestTimeoutMs),
+      signal: input.signal,
     });
 
     const daemon = daemonOf(raw);
     const exitCode = daemon?.exitCode ?? 1;
     const timedOut = timeoutExitCodes.has(exitCode);
+
+    // On abort or timeout, best-effort kill the remote process group.
+    if (input.signal?.aborted || timedOut) {
+      try {
+        await http.request({
+          method: "POST",
+          ...sandboxPath(id, "/exec"),
+          body: { cmd: `kill -TERM -$(cat ${pgFile} 2>/dev/null) 2>/dev/null; rm -f ${pgFile}`, timeout_secs: 5 },
+          timeoutMs: 10_000,
+        });
+      } catch {
+        // Best-effort: ignore kill failures.
+      }
+    }
 
     if (daemon?.cleanStdout !== undefined) {
       const text = daemon.cleanStdout;
@@ -380,6 +413,11 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
 
   /** Reads a sandbox by ID from the list endpoint, or throws `not_found`. */
   async function readSandbox(id: string): Promise<ChronoVMSandbox> {
+    // Fast path: already cached.
+    const cached = sandboxes.get(id);
+
+    if (cached) return cached;
+
     const raw = await http.json({ method: "GET", path: "/edge/v1/sandboxes" });
 
     const list = isJsonObject(raw) ? raw.sandboxes : undefined;
@@ -390,21 +428,66 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
       const parsed = entryOf(entry);
 
       if (parsed?.id === id) {
+        // Try to recover labels/key from the in-VM metadata file (for fresh provider instances).
+        const meta = readMetaFromVM(id);
+
         // Preserve labels and key from the Map if we already know this sandbox.
         const known = sandboxes.get(parsed.id);
 
-        return {
+        const sandbox: ChronoVMSandbox = {
           id: parsed.id,
           template: parsed.template,
           createdAt: parsed.createdAt || Date.now(),
-          labels: known?.labels ?? {},
-          key: known?.key,
+          labels: known?.labels ?? meta?.labels ?? {},
+          key: known?.key ?? meta?.key,
           state: parsed.state,
         };
+
+        sandboxes.set(parsed.id, sandbox);
+
+        return sandbox;
       }
     }
 
     throw fail(`sandbox ${id} not found`, "not_found", { sandboxId: id });
+  }
+
+  /**
+   * Reads the metadata JSON file for a sandbox not yet in the local Map.
+   * Returns `undefined` cleanly if the file does not exist or cannot be parsed.
+   */
+  function readMetaFromVM(id: string): { labels: Labels; key: string | undefined } | undefined {
+    try {
+      if (existsSync(metaPath)) {
+        const raw = readFileSync(metaPath, "utf8");
+        const parsed: JsonValue | undefined = JSON.parse(raw);
+
+        if (isJsonObject(parsed)) {
+          const entry = parsed[id];
+
+          if (isJsonObject(entry)) {
+            const labelsRaw = entry.labels;
+            const keyRaw = entry.key;
+
+            if (isJsonObject(labelsRaw)) {
+              const labels: Labels = {};
+
+              for (const [k, v] of Object.entries(labelsRaw)) {
+                if (isString(v)) labels[k] = v;
+              }
+
+              const key = isString(keyRaw) ? keyRaw : undefined;
+
+              return { labels, key };
+            }
+          }
+        }
+      }
+    } catch {
+      // Clean failure: no metadata file or parse error.
+    }
+
+    return undefined;
   }
 
   /** The sandbox this adapter knows about, or a fresh read of it. */
@@ -421,7 +504,9 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
   }
 
   function forget(id: string) {
-    sandboxes.delete(id);
+    // Only remove the native API handle; keep labels/key in the sandboxes Map
+    // so that connect(id) and list(labels) still see the sandbox's key & labels.
+    // The sandbox entry is removed from `sandboxes` only on destroy/kill.
     natives.delete(id);
   }
 
@@ -433,7 +518,9 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
         ...sandboxPath(id, "/stop"),
         body: {},
       });
-      forget(id);
+      // On destroy/kill, fully remove from both maps.
+      sandboxes.delete(id);
+      natives.delete(id);
 
       return true;
     } catch (cause) {
@@ -444,6 +531,13 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
 
   /** Every live sandbox ChronoVM lists, as SDK views. */
   async function listSandboxes(): Promise<ChronoVMSandbox[]> {
+    // Fast path: if we already have entries cached, return those.
+    if (sandboxes.size > 0) {
+      const cached = [...sandboxes.values()].filter((s) => s.state === "running" || s.state === "paused");
+
+      if (cached.length > 0) return cached;
+    }
+
     const raw = await http.json({ method: "GET", path: "/edge/v1/sandboxes" });
     const list = isJsonObject(raw) ? raw.sandboxes : undefined;
 
@@ -463,12 +557,15 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
       // Preserve labels and key from the Map if we already know this sandbox.
       const known = sandboxes.get(parsed.id);
 
+      // For uncached VMs, try to recover metadata from the in-VM file.
+      const meta = known ? undefined : readMetaFromVM(parsed.id);
+
       const sandbox: ChronoVMSandbox = {
         id: parsed.id,
         template: parsed.template,
         createdAt: parsed.createdAt || Date.now(),
-        labels: known?.labels ?? {},
-        key: known?.key,
+        labels: known?.labels ?? meta?.labels ?? {},
+        key: known?.key ?? meta?.key,
         state: parsed.state,
       };
 
@@ -557,8 +654,18 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
     async stat(id, path) {
       await ensureSandbox(id);
 
-      const stdout = await guest(id, `stat --format='%F|%s|%Y' -- ${quote(path)}`, 10_000);
-      const parts = stdout.trim().split("|");
+      const stdout = await guest(
+        id,
+        `stat --format='%F|%s|%Y' -- ${quote(path)} 2>/dev/null || printf '__ENOENT__'`,
+        10_000,
+      );
+
+      const trimmed = stdout.trim();
+
+      if (trimmed === "__ENOENT__" || trimmed.length === 0)
+        throw fail(`no such file: ${path}`, "file_not_found", { sandboxId: id });
+
+      const parts = trimmed.split("|");
 
       if (parts.length < 3)
         throw fail(`no such file: ${path}`, "file_not_found", { sandboxId: id });
@@ -604,9 +711,14 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
       if (input.network !== undefined && input.network !== "all")
         throw fail("network policies are not supported", "unsupported");
 
-      const requested = input.size === undefined ? undefined : sizeOf(input.size);
-      const template = templateOf(input.from ?? options.template, requested ?? "base");
-      const spec = sizes[requested ?? "base"];
+      if (input.idleTimeoutMs !== undefined)
+        throw fail("idleTimeoutMs is not supported", "unsupported");
+
+      if (input.timeoutMs !== undefined)
+        throw fail("timeoutMs is not supported", "unsupported");
+
+      const spec = input.size === undefined ? sizes.base : sizeOf(input.size);
+      const template = templateOf(input.from ?? options.template, spec);
 
       const body: CreateBody = {
         template,
@@ -636,6 +748,23 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
       };
 
       sandboxes.set(vmId, sandbox);
+
+      // Persist metadata to the in-VM file so a fresh provider instance can discover it.
+      try {
+        let meta: JsonValue = {};
+
+        if (existsSync(metaPath)) {
+          try {
+            const parsed: JsonValue | undefined = JSON.parse(readFileSync(metaPath, "utf8"));
+
+            if (isJsonObject(parsed)) meta = parsed;
+          } catch { /* ignore */ }
+        }
+
+        if (isJsonObject(meta)) meta[vmId] = { labels: input.labels, key: input.key };
+
+        writeFileSync(metaPath, JSON.stringify(meta));
+      } catch { /* best-effort */ }
 
       return toInfo(sandbox);
     },
@@ -727,7 +856,10 @@ export function chronovm(options: ChronoVMOptions = {}): ChronoVMProvider {
       if (known) sandboxes.set(id, { ...known, state: "running" });
     },
 
-    async snapshot(id) {
+    async snapshot(id, options?: SnapshotOptions) {
+      if (options?.expiresInMs !== undefined)
+        throw fail("snapshot expiry (expiresInMs) is not supported by ChronoVM", "unsupported", { sandboxId: id });
+
       await ensureSandbox(id);
 
       const ckptId = `snap-${randomUUID().slice(0, 13).replace(/-/g, "")}`;

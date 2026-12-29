@@ -14,7 +14,7 @@ function liveProvider(options: ChronoVMOptions = {}) {
   const provider = chronovm(options);
   const create = provider.create;
   provider.create = (input) =>
-    create({ timeoutMs: 900_000, ...input, labels: { ...input.labels, "live-run": run } });
+    create({ ...input, labels: { ...input.labels, "live-run": run } });
 
   return provider;
 }

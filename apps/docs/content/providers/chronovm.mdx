@@ -106,3 +106,12 @@ await box.resume();
 const snap = await box.snapshot();
 await provider.deleteSnapshot?.(snap.id);
 ```
+
+## Cleanup: `close()` vs `destroy()`
+
+`close()` releases only the local handle state (cached labels, key, native API). The remote VM
+keeps running and billing. Use it when you want to detach from a sandbox but keep it alive for
+another process to `connect()` to.
+
+`destroy()` stops the remote VM and removes all local state. Use it when you are done with the
+sandbox permanently. `await using` calls `destroy()` automatically when the block ends.

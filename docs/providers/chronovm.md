@@ -32,7 +32,9 @@ await provider.exec(sandboxId, {
   onChunk: (chunk) => console.log(chunk.text),
 });
 
-await provider.close(sandboxId);
+// `close()` releases local handle state only (labels, key, native API handle).
+// Use `destroy()` to stop the remote VM and stop billing.
+await provider.destroy(sandboxId);
 ```
 
 ## Configuration
@@ -126,7 +128,13 @@ Deletes a snapshot. Returns `false` if already deleted.
 
 ### `close(sandboxId: string): Promise<void>`
 
-Destroys a sandbox and cleans up local state.
+Releases local handle state (native API handle, cached metadata) without stopping the remote VM.
+After `close()`, `connect(id)`, `find(key)`, and `list(labels)` on the same provider instance still
+see the sandbox's key and labels. Use `destroy()` to actually stop the VM.
+
+### `destroy(sandboxId: string): Promise<void>`
+
+Stops the remote VM and removes all local state. The sandbox is gone from ChronoVM's listing.
 
 ### `find(key: string): Promise<string | undefined>`
 
@@ -165,7 +173,8 @@ await provider.exec(sandboxId, {
   onChunk: ({ text }) => process.stdout.write(text),
 });
 
-await provider.close(sandboxId);
+// `close()` releases local handle state only. Use `destroy()` to stop the billable VM.
+await provider.destroy(sandboxId);
 ```
 
 ### Pause and resume
